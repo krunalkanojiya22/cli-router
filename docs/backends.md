@@ -1,0 +1,52 @@
+# Backends
+
+Each backend adapter implements `Backend` (`packages/core/src/backends/types.ts`): `isAvailable()` and `run(req, signal)` yielding `BackendEvent`s (`text_delta | tool | usage | raw | final | error`). Adapters never use a shell: arguments are an array, the prompt goes over **stdin**, and the child gets a minimal environment (`PATH`, `HOME`, locale, plus `ANTHROPIC_*`, `CLAUDE_*`, `OPENAI_*`, `CODEX_*` and proxy variables).
+
+## Verified CLI flags
+
+Recorded from `--help` and real runs on this machine (claude 2.1.336, codex-cli 0.174.0, 2026-12-04). Re-check with `claude --help` / `codex exec --help` after upgrading; these change.
+
+### claude-code (`claude -p`)
+
+| Purpose | Flags |
+|---|---|
+| Non-interactive, streamed | `-p --output-format stream-json --verbose --include-partial-messages` |
+| Model | `--model <id-or-alias>` |
+| Read-only (default) | `--permission-mode plan --disallowedTools Edit,Write,NotebookEdit,Bash` |
+| Edit mode | `--permission-mode acceptEdits` |
+| No session on disk | `--no-session-persistence` (omitted when resuming) |
+| Resume (experimental, v1.1) | `--resume <session-id>` |
+| Prompt | stdin |
+| Working dir | the process `cwd` |
+
+Event shapes used: `stream_event` → `content_block_delta.delta.text_delta` (text); `assistant` messages with `tool_use` content blocks (tool activity); `result` (usage, `total_cost_usd`, `is_error`, `session_id`). Fixture: `packages/core/test/fixtures/claude-hello.jsonl`.
+
+### codex (`codex exec`)
+
+| Purpose | Flags |
+|---|---|
+| Non-interactive JSONL | `exec --json` |
+| Model | `-m <id>` |
+| Sandbox | `-s read-only` (default) / `-s workspace-write` (edit) |
+| Working dir | `-C <dir>` |
+| Outside a git repo | `--skip-git-repo-check` |
+| No session on disk | `--ephemeral` |
+| Prompt | `-` (stdin) |
+
+Events: `thread.started`, `turn.started`, `item.completed` (`agent_message`, plus `command_execution` / `file_change` / `mcp_tool_call` / `web_search` mapped to tool activity), `turn.completed` (usage). Fixture: `codex-hello.jsonl`. The tool-item mappings come from codex's documented item types, **not** from a recorded run, so they are the least-verified part.
+
+## Things worth knowing
+
+- **Your own CLI setup is loaded.** Spawned `claude` sessions run your SessionStart hooks and `CLAUDE.md`; on this machine a one-word prompt used ~50k prompt tokens (~$0.20). Trim it with `extraArgs`, e.g. `extraArgs: ["--disable-slash-commands"]` (see `claude --help` for `--setting-sources`, `--bare`). `codex` accepts `--ignore-user-config`. `extraArgs` apply at startup (restart to change).
+- Codex prints MCP/approval warnings to stderr; they are captured to logs, not returned to clients.
+- `--model haiku` is passed through as-is; which model actually answers is decided by the CLI. Use **Verify** in the dashboard or `router doctor --verify` to confirm an id works.
+- Client tool definitions are ignored (`X-Router-Warning`); the CLIs use their own tools, summarised in `x_router.tool_activity`.
+- Images: neither adapter forwards images in v1; requests with images get a 400 (`unsupported_content`).
+
+## Message flattening
+
+`flattenMessages` (`backends/flatten.ts`): system/developer messages become an `<instructions>` block; a lone user message is passed verbatim; otherwise a `<conversation>` transcript of `User:` / `Assistant:` / `Tool result:` turns followed by "Respond to the final User message…". Covered by unit tests.
+
+## fake backend
+
+Deterministic; powers tests and demo mode. Prompt markers: `[[fail]]`, `[[rate_limit]]`, `[[hang]]`, `[[slow]]`, `[[tool]]`. Config: `latencyMs`, `failRate`.

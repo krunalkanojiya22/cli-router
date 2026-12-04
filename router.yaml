@@ -1,0 +1,54 @@
+# Agent Router config. This file is the source of truth; the dashboard writes back to it.
+# Model IDs live here, never in code. Run `router doctor` to validate installed CLIs and ids.
+#
+# This sample runs entirely on the built-in fake backend (demo mode), so it works with no CLIs
+# installed. To use real agents, set backends.claude-code/codex enabled and point the models
+# at ids your CLIs accept (see docs/backends.md).
+
+server: { host: 127.0.0.1, port: 8787, adminPort: 8788, cors: ["http://localhost:5173"] }
+
+workdir:
+  default: ~/projects
+  allowedRoots: [~/projects, ~/work]
+
+defaults: { mode: readonly, timeoutMs: 600000 }
+
+logging: { retentionDays: 30, redactPrompts: false, redactResponses: false }
+
+backends:
+  fake:        { enabled: true,  maxConcurrency: 4, latencyMs: 20 }
+  claude-code: { enabled: false, maxConcurrency: 3, command: claude }
+  codex:       { enabled: false, maxConcurrency: 3, command: codex }
+
+models:
+  heavy-reasoner: { backend: fake, id: demo-heavy, notes: "swap for a claude-code model id" }
+  fast-coder:     { backend: fake, id: demo-fast,  notes: "swap for a codex model id" }
+  cheap-qa:       { backend: fake, id: demo-cheap, notes: "small/fast model" }
+
+virtual_models:
+  sonnet-5.5: { profile: balanced }
+  auto:       { profile: balanced }
+  fast:       { profile: speed }
+
+profiles:
+  balanced:
+    classifier: { llmFallback: true, confidenceThreshold: 0.6, model: cheap-qa }
+    default: { route: fast-coder, fallbacks: [heavy-reasoner] }
+    rules:
+      - name: hard multi-file agentic
+        when: { type: [agentic-multifile, refactor], complexity: [hard] }
+        route: heavy-reasoner
+        fallbacks: [fast-coder]
+      - name: quick edits
+        when: { type: [code-edit, debug], complexity: [trivial, medium] }
+        route: fast-coder
+        fallbacks: [heavy-reasoner]
+      - name: review
+        when: { type: [review] }
+        route: fast-coder
+      - name: simple Q&A
+        when: { type: [qa, explain], complexity: [trivial] }
+        route: cheap-qa
+  speed:
+    default: { route: fast-coder }
+    rules: []

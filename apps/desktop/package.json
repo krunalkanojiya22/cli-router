@@ -1,0 +1,61 @@
+{
+  "name": "@agent-router/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/main.cjs",
+  "description": "Agent Router: OpenAI-compatible gateway for Claude Code and Codex, as a desktop app",
+  "author": "Agent Router",
+  "scripts": {
+    "bundle": "node build.mjs",
+    "dev": "npm run native:electron --prefix ../.. && npm run build -w @agent-router/dashboard && npm run bundle && electron .",
+    "dev:vite": "npm run bundle && ROUTER_DEV_URL=http://localhost:5173 electron .",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit -p .",
+    "build": "npm run bundle",
+    "dist": "npm run native:electron --prefix ../.. && npm run build -w @agent-router/dashboard && npm run bundle && electron-builder --mac"
+  },
+  "dependencies": {
+    "@agent-router/core": "*",
+    "@agent-router/schema": "*",
+    "yaml": "^2.6.1"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.24.2"
+  },
+  "build": {
+    "appId": "dev.agentrouter.app",
+    "productName": "Agent Router",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../dashboard/dist",
+        "to": "dashboard"
+      },
+      {
+        "from": "../../router.yaml",
+        "to": "router.yaml"
+      }
+    ],
+    "npmRebuild": true,
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "hardenedRuntime": true
+    },
+    "asarUnpack": [
+      "**/node_modules/better-sqlite3/**"
+    ]
+  }
+}

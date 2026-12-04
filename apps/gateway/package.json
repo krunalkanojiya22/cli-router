@@ -1,0 +1,13 @@
+{
+  "name": "@agent-router/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": { "router": "./bin/router.mjs" },
+  "scripts": {
+    "dev": "tsx watch src/cli.ts start --config ../../router.yaml",
+    "start": "tsx src/cli.ts start",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": { "@agent-router/core": "*", "@agent-router/schema": "*" }
+}

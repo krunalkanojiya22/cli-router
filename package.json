@@ -1,0 +1,37 @@
+{
+  "name": "agent-router",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @agent-router/desktop",
+    "dev:gateway": "npm run dev -w @agent-router/gateway",
+    "dev:dashboard": "npm run dev -w @agent-router/dashboard",
+    "build": "npm run build -w @agent-router/dashboard && npm run build -w @agent-router/desktop",
+    "lint": "eslint .",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run && npm test -w @agent-router/dashboard",
+    "ci": "npm run native:node && npm run lint && npm run typecheck && npm run test && npm run build && npm run test:e2e && npm run native:node",
+    "demo": "node --import tsx scripts/demo.ts",
+    "native:node": "npm rebuild better-sqlite3",
+    "native:electron": "electron-rebuild -f -w better-sqlite3 -m packages/core",
+    "test:e2e": "npm run build -w @agent-router/dashboard && npm run bundle -w @agent-router/desktop && npm run native:electron && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^22.10.0",
+    "eslint": "^9.17.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "typescript-eslint": "^8.18.0",
+    "vitest": "^2.1.8",
+    "@electron/rebuild": "^3.7.1"
+  }
+}

@@ -1,0 +1,310 @@
+import crypto from "node:crypto";
+import type {
+  ChatMessage, Decision, KeyInfo, LifecycleEvent, Mode, RouterConfig, Simulation, ToolActivity,
+} from "@agent-router/schema";
+import { ApiError, E } from "./api/openai/errors.js";
+import type { Backend, BackendEvent, ErrorKind } from "./backends/types.js";
+import { flattenMessages } from "./backends/flatten.js";
+import type { ConfigManager } from "./config/manager.js";
+import type { EventBus } from "./observability/bus.js";
+import type { Logger } from "./observability/log.js";
+import type { Metrics } from "./observability/metrics.js";
+import { Pool, QueueTimeoutError } from "./runtime/pool.js";
+import { resolveWorkdir, WorkdirError } from "./runtime/workdir.js";
+import { estimateTokens, contentToText, countImages } from "./routing/features.js";
+import { route, RoutingError } from "./routing/engine.js";
+import type { Store } from "./store/db.js";
+
+export interface ExecRequest {
+  virtualModel: string;
+  messages: ChatMessage[];
+  key: KeyInfo | null;           // null = admin/playground
+  requestedMode?: Mode;          // X-Mode
+  workdir?: string;              // X-Workdir
+  overrides?: { backend?: string; model?: string };
+  sessionId?: string;
+  maxTokens?: number | null;
+  hasClientTools?: boolean;
+  source: "api" | "playground";
+}
+
+export type ExecEvent =
+  | { type: "text"; text: string }
+  | { type: "done"; result: ExecResult }
+  | { type: "error"; error: ApiError; result: ExecResult };
+
+export interface ExecResult {
+  decision: Decision;
+  text: string;
+  toolActivity: ToolActivity[];
+  fallbacksTried: { model: string; error: string }[];
+  sessionId?: string;
+}
+
+export interface RunHandle {
+  id: string;
+  simulation: Simulation;
+  mode: Mode;
+  workdir: string;
+  abort(): void;
+  stream: AsyncGenerator<ExecEvent>;
+}
+
+const ERROR_KIND_STATUS: Record<ErrorKind, ApiError["status"]> = {
+  timeout: 504, rate_limited: 502, unavailable: 502, crash: 502, aborted: 502, other: 502,
+};
+const FALLBACKABLE = new Set<ErrorKind>(["unavailable", "rate_limited", "crash", "timeout"]);
+
+export class Gateway {
+  readonly pools = new Map<string, Pool>();
+  readonly global: Pool;
+  readonly active = new Map<string, { ac: AbortController; decision: Decision }>();
+  private rate = new Map<string, number[]>();
+
+  constructor(private d: {
+    cfg: ConfigManager; store: Store; backends: Map<string, Backend>; bus: EventBus; metrics: Metrics; log: Logger;
+  }) {
+    const c = d.cfg.config;
+    this.global = new Pool("global", c.server.globalMaxConcurrency, 0);
+    this.syncPools(c);
+    d.cfg.onChange((n) => this.syncPools(n));
+  }
+
+  private syncPools(c: RouterConfig) {
+    this.global.max = c.server.globalMaxConcurrency;
+    for (const [id, b] of Object.entries(c.backends)) {
+      const p = this.pools.get(id);
+      if (p) { p.max = b.maxConcurrency; p.queueTimeoutMs = b.queueTimeoutMs; }
+      else this.pools.set(id, new Pool(id, b.maxConcurrency, b.queueTimeoutMs));
+    }
+  }
+
+  private checkRate(key: KeyInfo | null) {
+    if (!key?.rateLimitPerMin) return;
+    const now = Date.now(), arr = (this.rate.get(key.id) ?? []).filter((t) => now - t < 60_000);
+    if (arr.length >= key.rateLimitPerMin) throw E.rate(`Rate limit of ${key.rateLimitPerMin}/min reached for this key.`);
+    arr.push(now); this.rate.set(key.id, arr);
+  }
+
+  private emit(type: LifecycleEvent["type"], decisionId: string, data?: Record<string, unknown>) {
+    this.d.bus.emit({ type, decisionId, at: Date.now(), data });
+  }
+
+  /** Run a labelling prompt on a cheap model. Used by the LLM classifier fallback. */
+  private async classifierCall(alias: string, prompt: string, timeoutMs: number, workdir: string): Promise<string | null> {
+    const cfg = this.d.cfg.config, m = cfg.models[alias];
+    const backend = m && this.d.backends.get(m.backend);
+    if (!m || !backend || !cfg.backends[m.backend]?.enabled) return null;
+    const ac = new AbortController();
+    const t = setTimeout(() => ac.abort(), timeoutMs);
+    let text = "";
+    try {
+      for await (const ev of backend.run({ messages: [], prompt, model: m.id, workdir, mode: "readonly", timeoutMs, env: {} }, ac.signal)) {
+        if (ev.type === "text_delta") text += ev.text;
+        if (ev.type === "error") return null;
+      }
+      return text || null;
+    } catch { return null; } finally { clearTimeout(t); }
+  }
+
+  /** Validate, authorize, route. Throws ApiError for anything that should be a 4xx before execution starts. */
+  async prepare(req: ExecRequest): Promise<RunHandle> {
+    const cfg = this.d.cfg.config;
+    this.checkRate(req.key);
+
+    let sim: Simulation;
+    // Provisional workdir for classifier calls; validated below.
+    let workdir: string;
+    try { workdir = resolveWorkdir(req.workdir, cfg.workdir.default, cfg.workdir.allowedRoots); }
+    catch (e) {
+      if (e instanceof WorkdirError) throw new ApiError(e.code === "outside_allowlist" ? 403 : 400, e.message, "invalid_request_error", `workdir_${e.code}`, "workdir");
+      throw e;
+    }
+
+    // Mode: header > profile > defaults. Edit needs a permitted key.
+    // Profile is needed to read its default mode, so resolve it with a readonly dry route first.
+    const profileName = cfg.virtual_models[req.virtualModel]?.profile;
+    const profileMode = profileName ? cfg.profiles[profileName]?.mode : undefined;
+    const mode: Mode = req.requestedMode ?? profileMode ?? cfg.defaults.mode;
+    if (mode === "edit" && req.key && !req.key.canEdit)
+      throw E.forbidden("This API key is not permitted to use edit mode.", "edit_not_permitted");
+    if (req.key?.allowedProfiles) {
+      const pn = profileName ?? "";
+      if (profileName && !req.key.allowedProfiles.includes(pn)) throw E.forbidden(`This API key may not use profile '${pn}'.`, "profile_not_permitted");
+    }
+
+    try {
+      sim = await route({
+        config: cfg, model: req.virtualModel, messages: req.messages, mode, maxTokens: req.maxTokens,
+        overrides: req.overrides, llm: (a, p, t) => this.classifierCall(a, p, t, workdir),
+      });
+    } catch (e) {
+      if (e instanceof RoutingError) {
+        if (e.code === "unknown_model") throw E.unknownModel(req.virtualModel);
+        throw E.bad(e.message, "model", e.code);
+      }
+      throw e;
+    }
+    if (req.key?.allowedProfiles && !req.key.allowedProfiles.includes(sim.profile))
+      throw E.forbidden(`This API key may not use profile '${sim.profile}'.`, "profile_not_permitted");
+
+    const chain = [sim.route.model, ...sim.route.fallbacks.filter((f) => f !== sim.route.model)];
+    if (sim.features.images > 0) {
+      const primary = this.d.backends.get(sim.route.backend);
+      if (!primary?.supportsImages)
+        throw E.bad(`Backend '${sim.route.backend}' does not support image inputs.`, "messages", "unsupported_content");
+    }
+
+    const id = "dec_" + crypto.randomBytes(8).toString("hex");
+    const ac = new AbortController();
+    const decision: Decision = {
+      id, createdAt: Date.now(), keyName: req.key?.name ?? (req.source === "playground" ? "playground" : null),
+      virtualModel: req.virtualModel, profile: sim.profile, backend: sim.route.backend, model: sim.route.model,
+      modelId: sim.route.modelId, type: sim.classification.type, complexity: sim.classification.complexity,
+      confidence: sim.classification.confidence, mode, workdir, status: "queued", latencyMs: null,
+      promptTokens: null, completionTokens: null, usageEstimated: true, costUsd: null, error: null,
+      details: {
+        features: sim.features, classification: sim.classification, evaluations: sim.evaluations,
+        llmClassifierUsed: sim.llmClassifierUsed, reason: sim.route.reason, fallbacks: sim.route.fallbacks,
+        promptPreview: previewOf(req.messages, cfg.logging.redactPrompts),
+      },
+    };
+    this.active.set(id, { ac, decision });
+    this.d.store.upsertDecision(decision);
+    this.emit("queued", id, { virtualModel: req.virtualModel, mode, workdir });
+    this.emit("routed", id, { backend: sim.route.backend, model: sim.route.model, reason: sim.route.reason });
+
+    const self = this;
+    return {
+      id, simulation: sim, mode, workdir, abort: () => ac.abort(),
+      stream: self.execute(id, req, sim, chain, mode, workdir, ac, decision),
+    };
+  }
+
+  private async *execute(
+    id: string, req: ExecRequest, sim: Simulation, chain: string[], mode: Mode, workdir: string,
+    ac: AbortController, decision: Decision,
+  ): AsyncGenerator<ExecEvent> {
+    const cfg = this.d.cfg.config;
+    const started = Date.now();
+    const prompt = flattenMessages(req.messages);
+    const tools: ToolActivity[] = [];
+    const tried: { model: string; error: string }[] = [];
+    const rawEvents: unknown[] = [];
+    let text = "";
+    let usage: { p?: number; c?: number; cost?: number; est: boolean } = { est: true };
+    let sessionId: string | undefined;
+    let saturated = 0;
+    let lastErr: { kind: ErrorKind; message: string } | null = null;
+
+    const finish = (status: Decision["status"], error: string | null): ExecResult => {
+      decision.status = status; decision.error = error; decision.latencyMs = Date.now() - started;
+      decision.promptTokens = usage.p ?? estimateTokens(prompt);
+      decision.completionTokens = usage.c ?? estimateTokens(text);
+      decision.usageEstimated = usage.est; decision.costUsd = usage.cost ?? null;
+      decision.details = {
+        ...(decision.details as object), fallbacksTried: tried, toolActivity: tools,
+        responsePreview: cfg.logging.redactResponses ? "[redacted]" : text.slice(0, 2000),
+        rawEvents: rawEvents.slice(-200),
+      };
+      this.d.store.upsertDecision(decision);
+      this.active.delete(id);
+      this.d.metrics.inc("router_requests_total", { backend: decision.backend ?? "none", model: decision.model ?? "none", status });
+      this.d.metrics.observe("router_request_duration_seconds", { backend: decision.backend ?? "none" }, (decision.latencyMs ?? 0) / 1000);
+      if (status !== "ok") this.d.metrics.inc("router_backend_errors_total", { backend: decision.backend ?? "none" });
+      this.emit(status === "ok" ? "finished" : status === "cancelled" ? "cancelled" : "failed", id, { status, error, latencyMs: decision.latencyMs });
+      return { decision, text, toolActivity: tools, fallbacksTried: tried, sessionId };
+    };
+
+    try {
+      for (const alias of chain) {
+        const m = cfg.models[alias], bcfg = m && cfg.backends[m.backend], backend = m && this.d.backends.get(m.backend);
+        if (!m || !bcfg || !bcfg.enabled || !backend) {
+          tried.push({ model: alias, error: `backend '${m?.backend}' is not enabled` });
+          this.emit("fallback", id, { from: alias, reason: "backend disabled" });
+          continue;
+        }
+        decision.backend = m.backend; decision.model = alias; decision.modelId = m.id;
+
+        const pool = this.pools.get(m.backend)!;
+        let releaseB: (() => void) | undefined, releaseG: (() => void) | undefined;
+        try {
+          releaseG = await this.global.acquire(ac.signal);
+          releaseB = await pool.acquire(ac.signal);
+        } catch (e) {
+          releaseG?.();
+          if (ac.signal.aborted) { yield { type: "error", error: new ApiError(503, "Request cancelled", "api_error", "cancelled"), result: finish("cancelled", "cancelled") }; return; }
+          if (e instanceof QueueTimeoutError) { saturated++; tried.push({ model: alias, error: e.message }); this.emit("fallback", id, { from: alias, reason: e.message }); continue; }
+          throw e;
+        }
+
+        decision.status = "running"; this.d.store.upsertDecision(decision);
+        this.emit("started", id, { backend: m.backend, model: alias });
+        let outputStarted = false, sideEffects = false, failed: { kind: ErrorKind; message: string } | null = null;
+        const toolsBefore = tools.length;
+        try {
+          const events = backend.run({
+            messages: req.messages, prompt, model: m.id, workdir, mode, timeoutMs: cfg.defaults.timeoutMs,
+            env: {}, sessionId: req.sessionId,
+          }, ac.signal);
+          for await (const ev of events as AsyncIterable<BackendEvent>) {
+            if (ev.type === "raw") { rawEvents.push(ev.event); continue; }
+            if (ev.type === "text_delta") {
+              if (!outputStarted) { outputStarted = true; this.emit("streaming", id); }
+              text += ev.text; yield { type: "text", text: ev.text };
+            } else if (ev.type === "tool") {
+              tools.push({ tool: ev.tool, summary: ev.summary }); if (mode === "edit") sideEffects = true;
+            } else if (ev.type === "usage") {
+              usage = { p: ev.promptTokens, c: ev.completionTokens, cost: ev.costUsd, est: ev.estimated };
+            } else if (ev.type === "final") {
+              if (ev.sessionId) sessionId = ev.sessionId;
+              if (!text && ev.text) { text = ev.text; yield { type: "text", text: ev.text }; }
+            } else if (ev.type === "error") { failed = { kind: ev.kind, message: ev.message }; }
+          }
+        } finally { releaseB(); releaseG(); }
+
+        if (!failed && ac.signal.aborted) failed = { kind: "aborted", message: "aborted" };
+        if (!failed) { yield { type: "done", result: finish("ok", null) }; return; }
+
+        if (failed.kind === "aborted") {
+          yield { type: "error", error: new ApiError(503, "Request cancelled", "api_error", "cancelled"), result: finish("cancelled", "cancelled") };
+          return;
+        }
+        lastErr = failed;
+        tried.push({ model: alias, error: `${failed.kind}: ${failed.message}` });
+        const canFallback = FALLBACKABLE.has(failed.kind) && !outputStarted && !sideEffects && tools.length === toolsBefore;
+        if (!canFallback) break; // after streaming starts: do NOT silently switch models
+        this.emit("fallback", id, { from: alias, reason: failed.message });
+        this.d.log("warn", "falling back", { decisionId: id, from: alias, kind: failed.kind });
+      }
+
+      // Exhausted or hard-failed.
+      if (!lastErr && saturated > 0) {
+        const e = E.busy("All matching backends are at their concurrency limit. Try again shortly.");
+        yield { type: "error", error: e, result: finish("error", e.message) };
+        return;
+      }
+      const kind = lastErr?.kind ?? "unavailable";
+      const msg = lastErr?.message ?? "No enabled backend available for this route.";
+      const err = kind === "timeout" ? E.timeout(msg) : new ApiError(ERROR_KIND_STATUS[kind], msg, "api_error", "backend_error");
+      yield { type: "error", error: err, result: finish(kind === "timeout" ? "timeout" : "error", msg) };
+    } finally {
+      if (this.active.has(id)) { ac.abort(); finish("cancelled", "client disconnected"); }
+    }
+  }
+
+  cancel(id: string): boolean {
+    const a = this.active.get(id);
+    if (!a) return false;
+    a.ac.abort(); return true;
+  }
+  get activeRuns() { return [...this.active.values()].map((a) => a.decision); }
+  get queueDepth() { return [...this.pools.values()].reduce((n, p) => n + p.queued, 0); }
+}
+
+function previewOf(messages: ChatMessage[], redact: boolean): string {
+  if (redact) return "[redacted]";
+  const last = [...messages].reverse().find((m) => m.role === "user");
+  return contentToText(last?.content).slice(0, 2000);
+}
+export { countImages };

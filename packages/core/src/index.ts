@@ -1,0 +1,14 @@
+export * from "./gateway.js";
+export * from "./config/load.js";
+export { ConfigManager, ConfigError } from "./config/manager.js";
+export { Store } from "./store/db.js";
+export { Gateway } from "./service.js";
+export { route, evaluateRule, resolveOverride } from "./routing/engine.js";
+export { extractFeatures } from "./routing/features.js";
+export { classify } from "./routing/classifier.js";
+export { flattenMessages } from "./backends/flatten.js";
+export { resolveWorkdir, WorkdirError } from "./runtime/workdir.js";
+export { FakeBackend } from "./backends/fake.js";
+export { ClaudeCodeBackend, buildClaudeArgs, parseClaudeLine } from "./backends/claudeCode.js";
+export { CodexBackend, buildCodexArgs, parseCodexLine } from "./backends/codex.js";
+export type { Backend, BackendEvent, BackendRequest } from "./backends/types.js";

@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"01a2425c-bd0c-7993-9cb4-bb65f67d05a0"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Hi there, friend!"}}
+{"type":"turn.completed","usage":{"input_tokens":32305,"cached_input_tokens":7040,"cache_write_input_tokens":0,"output_tokens":9,"reasoning_output_tokens":0}}
