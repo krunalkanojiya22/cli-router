@@ -31,6 +31,10 @@ node apps/gateway/bin/router.mjs doctor [--verify]
 ## State (all green as of last run)
 `npm run ci` covers the gateway, dashboard, and Electron. Backend tests cover text Responses API compatibility and API-key-scoped CLI session resume across restarts. The desktop test covers onboarding, API key creation, a Playground run, virtualized Decisions and Live requests tables, keyboard navigation, and theme persistence at the minimum window size.
 
+Onboarding discovers models from the installed CLIs (`GET /admin/api/backends/:id/models`, implemented in `packages/core/src/backends/modelCatalog.ts`: `claude` via a stream-json initialize control request, `codex` via `app-server` JSON-RPC over stdio, 10 s timeout). The dashboard shows them in a ComboBox that also accepts custom IDs, and falls back to manual entry if discovery fails. Tests use `test/fixtures/fake-model-catalog.mjs`; discovery has not been run against the real CLIs in CI.
+
+Launching the desktop app with `--background` keeps the window hidden (and hides the Dock icon on macOS); the tray stays resident and the gateway keeps serving. The E2E test covers this.
+
 Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a one-word prompt. Flags are recorded in `docs/backends.md`. All eight dashboard pages were visually checked in Electron in light and dark mode at 1000, 1180, and 1440 px. Demo onboarding was checked at 1000 px in both themes. The pass used screenshots and axe checks. There are no committed visual baselines.
 
 ## Rules for working here
@@ -45,10 +49,13 @@ Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a 
 1. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
 2. Changes to `backends.*.command` / `extraArgs` apply only after restart.
 3. Dashboard bundle: main chunk ~720 kB; split vendor chunks.
+4. Verify model discovery against the real `claude`/`codex` CLIs (only the fake catalog is tested).
+5. Optional: start-at-login option for the tray app.
 
 ## Gotchas learned
 - `claude --model haiku` output reported a different model in the stream; verify ids with the dashboard's Verify button or `router doctor --verify`.
 - When `extraArgs` is omitted, the Claude adapter uses `--safe-mode` on releases that advertise it in `--help`. Set `extraArgs: []` to load the user's usual Claude customizations.
 - Admin SSE uses `fetch` streaming (EventSource can't send the Authorization header).
 - macOS GUI apps don't inherit the shell PATH; `main.ts` prepends Homebrew and `~/.local/bin`.
+- Playwright E2E failed twice once with "Welcome to Agent Router" not found, then passed on rerun and in `npm run ci`; likely caused by files changing mid-run. Cause not confirmed, so check traces if it recurs.
 - A PreToolUse hook in the author's Claude Code environment asks for facts/rollback notes before destructive shell commands and file creation; it does not apply to Codex.
