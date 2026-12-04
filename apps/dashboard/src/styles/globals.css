@@ -18,6 +18,11 @@
 
 /* Resolve the nearest direction boundary, including nested LTR regions.
  * Tailwind's ancestor-based defaults also match inside an opposing region. */
+/* The app shell owns scrolling (<main> in Shell.tsx). Keep the document itself
+ * fixed so stray overflow (visually-hidden inputs, popovers) or scroll chaining
+ * can never push the whole window up and leave a blank area below. */
+html, body, #root { height: 100%; overflow: hidden; }
+
 @custom-variant rtl (&:dir(rtl));
 @custom-variant ltr (&:dir(ltr));
 

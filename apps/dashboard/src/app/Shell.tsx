@@ -38,7 +38,7 @@ export function Shell() {
   }, []);
 
   return (
-    <div className="flex h-screen bg-background-full text-text-primary">
+    <div className="flex h-screen overflow-hidden bg-background-full text-text-primary">
       <a href="#main" onClick={(event) => { event.preventDefault(); main.current?.focus(); }}
         className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-background-primary-default focus:px-3 focus:py-2">Skip to content</a>
       <aside className="m-3 mr-0 flex w-60 shrink-0 flex-col rounded-3xl border border-border-button-default bg-background-primary-default p-3">
@@ -63,7 +63,7 @@ export function Shell() {
         <div className="px-3 pt-3"><ThemeToggle /></div>
       </aside>
       <div className="relative min-w-0 flex-1">
-        <main id="main" ref={main} onScroll={onScroll} className="h-full overflow-y-auto p-6" tabIndex={-1}>
+        <main id="main" ref={main} onScroll={onScroll} className="h-full overflow-y-auto overscroll-contain p-6" tabIndex={-1}>
           <div className="mx-auto flex max-w-[1400px] flex-col gap-6"><Outlet /></div>
         </main>
         <ScrollFade progress={progress} surfaceClassName="from-background-full" />
