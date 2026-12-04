@@ -4,8 +4,10 @@ import { minimalEnv, runOnce, spawnLines } from "../runtime/spawn.js";
 export function buildCodexArgs(req: BackendRequest, extra: string[] = []): string[] {
   const args = ["exec", "--json", "--skip-git-repo-check", "-C", req.workdir, "-m", req.model,
     "-s", req.mode === "edit" ? "workspace-write" : "read-only"];
-  if (!req.sessionId) args.push("--ephemeral");
-  args.push(...extra, "-"); // read prompt from stdin
+  if (!req.sessionId && !req.persistSession) args.push("--ephemeral");
+  args.push(...extra);
+  if (req.sessionId) args.push("resume", req.sessionId);
+  args.push("-"); // read prompt from stdin
   return args;
 }
 function classifyError(text: string): ErrorKind {

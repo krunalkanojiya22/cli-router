@@ -151,7 +151,7 @@ export function Tab({ className, children, icon: Icon, count, ref, ...props }: T
             className={cx(
               "inline-flex items-center gap-1.5",
               isSelected
-                ? "text-body-medium text-accent-600"
+                ? "text-body-medium text-text-accent"
                 : "text-body-regular text-text-primary",
             )}
           >
@@ -163,7 +163,7 @@ export function Tab({ className, children, icon: Icon, count, ref, ...props }: T
               className={cx(
                 "inline-flex items-center justify-center rounded-sm px-1 py-px text-caption-1-medium whitespace-nowrap",
                 isSelected
-                  ? "bg-tab-count-selected-background text-accent-600"
+                  ? "bg-tab-count-selected-background text-text-accent"
                   : "bg-black/10 text-text-primary opacity-50",
               )}
             >

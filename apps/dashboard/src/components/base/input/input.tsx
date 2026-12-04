@@ -136,7 +136,7 @@ const inputStyles = sortCx({
     "relative flex w-full items-center",
     "rounded-2lg",
     "bg-background-tertiary-default text-foreground-icon-tertiary",
-    "ring-2 ring-inset ring-transparent",
+    "ring-1 ring-inset ring-border-input-default",
     "transition-[background-color,box-shadow,color] duration-[var(--input-transition-ms)] ease",
   ].join(" "),
 
@@ -195,13 +195,13 @@ export function inputFieldClassName(
     inputStyles.field,
     hasAddon ? inputStyles.fieldWithAddonSize[size] : inputStyles.fieldSize[size],
     // Hover: idle, no focus, no disabled, no invalid
-    isHovered && !isFocusWithin && !isDisabled && !isInvalid && "ring-border-button-hover",
+    isHovered && !isFocusWithin && !isDisabled && !isInvalid && "bg-background-tertiary-hover",
     // Focus wins over hover
-    isFocusWithin && !isDisabled && !isInvalid && "ring-border-button-active",
+    isFocusWithin && !isDisabled && !isInvalid && "ring-2 ring-border-focus-ring",
     // Disabled
-    isDisabled && "bg-input-disabled-background text-input-disabled-foreground",
+    isDisabled && "bg-input-disabled-background text-input-disabled-foreground ring-transparent",
     // Invalid
-    isInvalid && "bg-background-tertiary-error text-foreground-icon-error",
+    isInvalid && "bg-background-tertiary-error text-foreground-icon-error ring-border-error-default",
   );
 }
 

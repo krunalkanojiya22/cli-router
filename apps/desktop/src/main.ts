@@ -66,8 +66,7 @@ async function boot() {
 function createWindow(firstRun: boolean) {
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 1000, minHeight: 640, show: false,
-    titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
-    trafficLightPosition: { x: 18, y: 18 },
+    titleBarStyle: "default",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
   });
   const base = process.env.ROUTER_DEV_URL ?? gateway?.adminUrl ?? "about:blank";

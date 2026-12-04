@@ -1,4 +1,5 @@
-import { _electron as electron, expect, test } from "@playwright/test";
+import { _electron as electron, expect, test, type Page } from "@playwright/test";
+import type { Decision } from "@agent-router/schema";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,13 +13,22 @@ test("onboarding → key → playground run → decision appears in history", as
     env: { ...process.env, ROUTER_LOG: "silent" },
   });
   const page = await app.firstWindow();
-  await page.waitForLoadState("domcontentloaded");
+  const titleBarHeight = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]!;
+    win.setSize(1000, 640);
+    // The native window controls must be above the renderer, including during onboarding.
+    return win.getContentBounds().y - win.getBounds().y;
+  });
+  expect(titleBarHeight).toBeGreaterThan(0);
+  await page.emulateMedia({ colorScheme: "dark", reducedMotion: "reduce" });
+  await page.reload({ waitUntil: "domcontentloaded" });
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
 
   // The desktop app injects the token: there is no login screen.
   await expect(page.getByLabel("Admin token")).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Welcome to Agent Router" })).toBeVisible();
+  await expect(page.locator("html")).toHaveClass(/\bdark\b/);
 
   // 1. Detect → demo mode
   await page.getByRole("button", { name: "Use demo mode" }).click();
@@ -37,6 +47,15 @@ test("onboarding → key → playground run → decision appears in history", as
   await expect(page.getByText("curl http://127.0.0.1:8787/v1/chat/completions").first()).toBeVisible();
   await page.getByRole("button", { name: "Open dashboard" }).click();
 
+  const theme = page.getByRole("switch", { name: "Dark mode" });
+  await expect(theme).toBeChecked();
+  await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
+  await expect(theme).not.toBeChecked();
+  await theme.press("Space");
+  await expect(theme).toBeChecked();
+  await page.reload();
+  await expect(theme).toBeChecked();
+
   // The key really works against the OpenAI endpoint
   const r = await fetch("http://127.0.0.1:8787/v1/chat/completions", { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ model: "auto", messages: [{ role: "user", content: "ping from e2e curl" }] }) });
   expect(r.status).toBe(200);
@@ -49,10 +68,90 @@ test("onboarding → key → playground run → decision appears in history", as
   await expect(page.getByRole("heading", { name: "Routing decision" })).toBeVisible();
 
   // History shows it
+  const history = page.waitForResponse((res) => res.url().includes("/admin/api/decisions?") && new URL(res.url()).searchParams.get("limit") === "50");
   await page.getByRole("link", { name: "Decisions" }).click();
   await expect(page.getByRole("row").filter({ hasText: "playground" }).first()).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "e2e-key" }).first()).toBeVisible();
+  const { items } = await (await history).json() as { items: Decision[] };
+  await test.step("virtualized history and live requests", () => checkVirtualTables(page, items[0]!));
+
+  const main = page.getByRole("main");
+  await page.getByRole("link", { name: "Overview" }).click();
+  await expect(main.getByRole("heading", { name: "Overview" })).toBeVisible();
+  await main.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  expect(await main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  await page.getByRole("link", { name: "Routing rules" }).click();
+  await expect(main.getByRole("heading", { name: "Routing rules" })).toBeInViewport();
+  expect(await main.evaluate((el) => el.scrollTop)).toBe(0);
+  await page.getByRole("link", { name: "Skip to content" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(main).toBeFocused();
+  await expect(page).toHaveURL(/#\/rules$/);
 
   expect(errors).toEqual([]);
+  const windowVisibleAfterClose = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]!;
+    win.close();
+    return win.isVisible();
+  });
+  expect(windowVisibleAfterClose).toBe(false);
+  expect((await fetch("http://127.0.0.1:8787/healthz")).ok).toBe(true);
   await app.close();
 });
+
+async function checkVirtualTables(page: Page, sample: Decision) {
+  const rows = Array.from({ length: 100 }, (_, i): Decision => ({
+    ...sample, id: `dec_virtual_${i}`, keyName: `table-key-${i}`, createdAt: sample.createdAt - i,
+    workdir: `/work/virtual-row-${i}`, virtualModel: `model-${i}`,
+  }));
+  const listRoute = "**/admin/api/decisions?*";
+  const detailRoute = "**/admin/api/decisions/dec_virtual_*";
+  await page.route(listRoute, (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const start = Number(params.get("cursor") ?? 0), limit = Number(params.get("limit"));
+    const query = params.get("q");
+    const filtered = query ? rows.filter((d) => d.keyName === query) : rows;
+    const end = start + limit;
+    return route.fulfill({ json: { items: filtered.slice(start, end), nextCursor: end < filtered.length ? String(end) : null } });
+  });
+  await page.route(detailRoute, (route) => route.fulfill({ json: rows.find((d) => route.request().url().endsWith(d.id)) }));
+  try {
+    await page.reload();
+    const history = page.getByRole("grid", { name: "Decisions" });
+    const first = history.getByRole("row").filter({ has: page.getByText("table-key-0", { exact: true }) });
+    await expect(first).toBeInViewport();
+    await expect(history).toHaveAttribute("aria-rowcount", "51");
+    expect(await history.getByRole("row").count()).toBeLessThan(25);
+
+    await page.getByRole("button", { name: "Load more", exact: true }).click();
+    await expect(history).toHaveAttribute("aria-rowcount", "101");
+    await history.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    const last = history.getByRole("row").filter({ has: page.getByText("table-key-99", { exact: true }) });
+    await expect(last).toBeInViewport();
+    await expect(first).toHaveCount(0);
+    await expect(history.getByRole("columnheader", { name: "Time", exact: true })).toBeInViewport();
+    await last.focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(history.getByRole("row").filter({ has: page.getByText("table-key-98", { exact: true }) })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("dialog").getByRole("heading", { name: /^model-98 → / })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("searchbox", { name: "Search decisions" }).fill("table-key-30");
+    await expect(history.getByText("table-key-30", { exact: true })).toBeInViewport();
+    expect(await history.evaluate((el) => el.scrollTop)).toBe(0);
+
+    await page.getByRole("link", { name: "Live requests" }).click();
+    const live = page.getByRole("grid", { name: "Live requests" });
+    await expect(live).toHaveAttribute("aria-rowcount", "41");
+    expect(await live.getByRole("row").count()).toBeLessThan(25);
+    await page.getByRole("button", { name: "Pause auto-scroll" }).click();
+    await live.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(live.getByText("/work/virtual-row-39", { exact: true })).toBeInViewport();
+    await expect(live.getByRole("columnheader", { name: "Workdir" })).toBeInViewport();
+    await page.getByRole("button", { name: "Resume auto-scroll" }).click();
+    await expect.poll(() => live.evaluate((el) => el.scrollTop)).toBe(0);
+  } finally {
+    await page.unroute(listRoute);
+    await page.unroute(detailRoute);
+  }
+}

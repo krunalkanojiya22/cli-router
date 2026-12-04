@@ -53,6 +53,26 @@ describe("admin API", () => {
     expect(det.details.evaluations).toBeDefined();
     expect(det.details.promptPreview).toContain("needle");
   });
+  it("pages through decisions that share a timestamp without dropping rows", async () => {
+    const t = await boot();
+    await t.post(msg("seed"));
+    const decision = t.g.store.listDecisions().items[0]!;
+    for (const id of ["dec_c", "dec_b", "dec_a"]) t.g.store.upsertDecision({ ...decision, id });
+    t.g.store.upsertDecision({ ...decision, id: "dec_older", createdAt: decision.createdAt - 1 });
+    const page = async (cursor?: string) => {
+      const params = new URLSearchParams({ limit: "2" });
+      if (cursor) params.set("cursor", cursor);
+      return await (await t.admin(`/decisions?${params}`)).json() as { items: { id: string }[]; nextCursor: string | null };
+    };
+    const first = await page();
+    const second = await page(first.nextCursor!);
+    const last = await page(second.nextCursor!);
+    expect([...first.items, ...second.items, ...last.items].map(({ id }) => id)).toEqual([
+      ...[decision.id, "dec_c", "dec_b", "dec_a"].sort().reverse(), "dec_older",
+    ]);
+    expect(last.nextCursor).toBeNull();
+    expect((await page(String(decision.createdAt))).items.map(({ id }) => id)).toEqual(["dec_older"]);
+  });
   it("decision redaction toggle hides prompt/response", async () => {
     const t = await boot((c) => { c.logging = { redactPrompts: true, redactResponses: true }; });
     await t.post(msg("secret stuff"));

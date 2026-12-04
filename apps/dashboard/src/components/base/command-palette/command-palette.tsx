@@ -351,17 +351,20 @@ export function CommandPalette({
                 footer ?? (
                   <>
                     <span className="flex items-center gap-1.5">
-                      <Kbd aria-label="Arrow up">
+                      <Kbd>
                         <RiArrowUpLine className="size-3" aria-hidden />
+                        <span className="sr-only">Arrow up</span>
                       </Kbd>
-                      <Kbd aria-label="Arrow down">
+                      <Kbd>
                         <RiArrowDownLine className="size-3" aria-hidden />
+                        <span className="sr-only">Arrow down</span>
                       </Kbd>
                       Navigate
                     </span>
                     <span className="flex items-center gap-1.5">
-                      <Kbd aria-label="Enter">
+                      <Kbd>
                         <RiCornerDownLeftLine className="size-3" aria-hidden />
+                        <span className="sr-only">Enter</span>
                       </Kbd>
                       Select
                     </span>

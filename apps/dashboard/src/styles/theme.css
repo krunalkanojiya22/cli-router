@@ -176,11 +176,12 @@
 
   /* Text */
   --color-text-primary:         var(--color-neutral-950);
-  --color-text-secondary:       var(--color-neutral-500);
-  --color-text-tertiary:        var(--color-neutral-400);
+  --color-text-secondary:       var(--color-neutral-700);
+  --color-text-tertiary:        var(--color-neutral-600);
+  --color-text-accent:          var(--color-accent-700);
   --color-text-disabled:        var(--color-neutral-300);
   --color-text-disabled-danger: var(--color-red-300);
-  --color-text-placeholder:     var(--color-neutral-400);
+  --color-text-placeholder:     var(--color-neutral-600);
   --color-text-error-primary:   var(--color-red-500);
   --color-text-destructive: color-mix(in srgb, var(--color-red-700) 80%, var(--color-neutral-600));
   --color-input-disabled-text:  var(--color-neutral-300);
@@ -232,6 +233,7 @@
   --color-border-button-hover:     var(--color-neutral-300);
   --color-border-button-active:    var(--color-neutral-400);
   --color-border-button-white:     var(--color-white);
+  --color-border-input-default:    var(--color-neutral-500);
   /* The system had no red border. Matches text/error/primary so an invalid
      field's edge and its message are the same red. */
   --color-border-error-default:    var(--color-red-500);
@@ -308,7 +310,7 @@
    * lighter than the default chip, which sits on the neutral-200 sidebar
    * search pills. Dark keeps the default chip. */
   --color-kbd-subtle-background:                 var(--color-neutral-200);
-  --color-kbd-foreground:                        var(--color-neutral-500);
+  --color-kbd-foreground:                        var(--color-neutral-700);
   --color-docs-file-chip-background:             var(--color-purple-50);
   --color-docs-file-chip-border:                 var(--color-purple-100);
   --color-docs-file-chip-foreground:             var(--color-purple-500);
@@ -441,7 +443,10 @@
 
   /* Text */
   --color-text-primary:  var(--color-neutral-50);
-  --color-text-tertiary: var(--color-neutral-600);
+  --color-text-secondary: var(--color-neutral-300);
+  --color-text-tertiary: var(--color-neutral-400);
+  --color-text-accent: var(--color-accent-300);
+  --color-text-placeholder: var(--color-neutral-400);
   --color-text-disabled: var(--color-neutral-800);
   --color-text-error-primary: var(--color-red-400);
   --color-text-destructive: color-mix(in srgb, var(--color-red-500) 80%, var(--color-neutral-500));
@@ -507,7 +512,7 @@
   --color-dropdown-item-hover-background:        color-mix(in srgb, var(--color-neutral-700) 60%, transparent);
   --color-kbd-background:                        var(--color-neutral-700);
   --color-kbd-subtle-background:                 var(--color-neutral-700);
-  --color-kbd-foreground:                        var(--color-neutral-400);
+  --color-kbd-foreground:                        var(--color-neutral-300);
   --color-docs-file-chip-background:             color-mix(in srgb, var(--color-purple-950) 50%, transparent);
   --color-docs-file-chip-border:                 var(--color-purple-800);
   --color-docs-file-chip-foreground:             var(--color-purple-400);
@@ -664,6 +669,7 @@
   --color-text-primary:         var(--color-text-primary);
   --color-text-secondary:       var(--color-text-secondary);
   --color-text-tertiary:        var(--color-text-tertiary);
+  --color-text-accent:          var(--color-text-accent);
   --color-text-disabled:        var(--color-text-disabled);
   --color-text-disabled-danger: var(--color-text-disabled-danger);
   --color-text-placeholder:     var(--color-text-placeholder);
@@ -707,6 +713,7 @@
   --color-border-button-hover:     var(--color-border-button-hover);
   --color-border-button-active:    var(--color-border-button-active);
   --color-border-button-white:     var(--color-border-button-white);
+  --color-border-input-default:    var(--color-border-input-default);
   --color-border-error-default:    var(--color-border-error-default);
   --color-border-checkbox-default: var(--color-border-checkbox-default);
   --color-border-checkbox-hover:   var(--color-border-checkbox-hover);

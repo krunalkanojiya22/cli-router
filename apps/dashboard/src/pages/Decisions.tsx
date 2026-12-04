@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { RiDownload2Line } from "@remixicon/react";
 import type { Decision } from "@agent-router/schema";
@@ -7,7 +7,8 @@ import { copy, ms, num, usd, when } from "@/lib/format";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { Select, SelectItem } from "@/components/base/select/select";
-import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
+import { TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
+import { TableText, VirtualizedTable } from "@/components/ui/virtualized-table";
 import { Drawer, DrawerBody, DrawerHeader } from "@/components/base/drawer/drawer";
 import { Chip } from "@/components/base/badges/chip";
 import { Tabs, TabList, Tab, TabPanel } from "@/components/base/tabs/tabs";
@@ -34,7 +35,7 @@ export default function Decisions() {
     }),
     getNextPageParam: (p) => p.nextCursor ?? undefined,
   });
-  const items = query.data?.pages.flatMap((p) => p.items) ?? [];
+  const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
 
   const exportCsv = () => {
     const cols = ["id", "createdAt", "keyName", "virtualModel", "profile", "backend", "model", "type", "complexity", "confidence", "mode", "status", "latencyMs", "promptTokens", "completionTokens", "costUsd", "error"] as const;
@@ -48,7 +49,7 @@ export default function Decisions() {
           <Button variant="secondary" size="small" leadingIcon={RiDownload2Line} onClick={exportCsv} disabled={!items.length}>CSV</Button>
           <Button variant="secondary" size="small" leadingIcon={RiDownload2Line} onClick={() => download("decisions.json", JSON.stringify(items, null, 2), "application/json")} disabled={!items.length}>JSON</Button>
         </>} />
-      <Card bodyClassName="p-0">
+      <Card className="overflow-hidden" bodyClassName="p-0">
         <div className="flex flex-wrap items-end gap-3 p-4">
           <SearchField aria-label="Search decisions" placeholder="Search prompt, model, key…" value={q} onChange={setQ} className="w-72" />
           <Select aria-label="Status" selectedKey={status} onSelectionChange={(k) => setStatus(String(k))} size="sm">{STATUS.map((s) => <SelectItem key={s} id={s} textValue={s}>{s === "all" ? "Any status" : s}</SelectItem>)}</Select>
@@ -57,24 +58,31 @@ export default function Decisions() {
         </div>
         {query.isError ? <ErrorState error={query.error} onRetry={() => query.refetch()} /> : query.isLoading ? <div className="p-5"><LoadingRows rows={6} /></div> : !items.length ? <EmptyState title="No decisions match" description="Adjust the filters or send a request." /> : (
           <>
-            <div className="max-h-[65vh] overflow-y-auto">
-              <Table aria-label="Decisions" size="sm" selectionMode="single" onRowAction={(k) => setOpen(String(k))}>
-                <TableHeader>
-                  <TableColumn isRowHeader>Time</TableColumn><TableColumn>Key</TableColumn><TableColumn>Virtual model</TableColumn><TableColumn>Backend / model</TableColumn>
-                  <TableColumn>Type</TableColumn><TableColumn>Latency</TableColumn><TableColumn>Tokens</TableColumn><TableColumn>Status</TableColumn>
-                </TableHeader>
-                <TableBody>
-                  {items.map((d) => (
-                    <TableRow key={d.id} id={d.id}>
-                      <TableCell className="whitespace-nowrap">{when(d.createdAt)}</TableCell><TableCell>{d.keyName ?? "–"}</TableCell><TableCell>{d.virtualModel}</TableCell>
-                      <TableCell>{d.backend ?? "–"} / {d.model ?? "–"}</TableCell><TableCell>{d.type ?? "–"} · {d.complexity ?? "–"}</TableCell>
-                      <TableCell className="tabular-nums">{ms(d.latencyMs)}</TableCell>
-                      <TableCell className="tabular-nums">{num((d.promptTokens ?? 0) + (d.completionTokens ?? 0))}{d.usageEstimated ? "~" : ""}</TableCell>
-                      <TableCell><StatusChip status={d.status} /></TableCell>
-                    </TableRow>))}
-                </TableBody>
-              </Table>
-            </div>
+            <VirtualizedTable key={JSON.stringify([q, status, range, backend])} aria-label="Decisions"
+              className="max-h-[min(65vh,calc(100vh-15rem))]" selectionMode="single" onRowAction={(k) => setOpen(String(k))}>
+              <TableHeader>
+                <TableColumn isRowHeader minWidth={128}>Time</TableColumn><TableColumn minWidth={70}>Key</TableColumn>
+                <TableColumn minWidth={96}>Virtual model</TableColumn><TableColumn minWidth={122}>Backend / model</TableColumn>
+                <TableColumn minWidth={88}>Type</TableColumn><TableColumn minWidth={62}>Latency</TableColumn>
+                <TableColumn minWidth={60}>Tokens</TableColumn><TableColumn minWidth={68}>Status</TableColumn>
+              </TableHeader>
+              <TableBody items={items}>
+                {(d) => (
+                  <TableRow id={d.id}>
+                    <TableCell className="whitespace-nowrap">{when(d.createdAt)}</TableCell>
+                    <TableCell><TableText>{d.keyName ?? "–"}</TableText></TableCell>
+                    <TableCell><TableText>{d.virtualModel}</TableText></TableCell>
+                    <TableCell><TableText>{`${d.backend ?? "–"} / ${d.model ?? "–"}`}</TableText></TableCell>
+                    <TableCell>
+                      <span className="block truncate" title={d.type ?? undefined}>{d.type ?? "–"}</span>
+                      <span className="block truncate text-text-secondary" title={d.complexity ?? undefined}>{d.complexity ?? "–"}</span>
+                    </TableCell>
+                    <TableCell className="tabular-nums">{ms(d.latencyMs)}</TableCell>
+                    <TableCell className="tabular-nums">{num((d.promptTokens ?? 0) + (d.completionTokens ?? 0))}{d.usageEstimated ? "~" : ""}</TableCell>
+                    <TableCell><StatusChip status={d.status} /></TableCell>
+                  </TableRow>)}
+              </TableBody>
+            </VirtualizedTable>
             {query.hasNextPage && <div className="flex justify-center p-3"><Button variant="secondary" size="small" onClick={() => query.fetchNextPage()} disabled={query.isFetchingNextPage}>{query.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div>}
           </>)}
       </Card>

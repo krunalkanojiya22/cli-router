@@ -89,9 +89,10 @@ function installThemeTransitionStyle(
 function storedTheme(): ThemeMode {
   if (typeof window === "undefined") return "light";
   try {
-    return window.localStorage.getItem(THEME_STORAGE_KEY) === "dark" ? "dark" : "light";
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "light" || stored === "dark" ? stored : currentTheme();
   } catch {
-    return "light";
+    return currentTheme();
   }
 }
 

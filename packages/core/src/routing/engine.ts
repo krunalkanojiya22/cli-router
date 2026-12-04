@@ -17,6 +17,8 @@ export interface RouteInput {
   /** Label via a cheap LLM. Returns raw text or null on failure/timeout. */
   llm?: (modelAlias: string, prompt: string, timeoutMs: number) => Promise<string | null>;
   profileOverride?: string;
+  /** A resumed session uses its original route after the caller's profile and override are checked. */
+  sessionModel?: string;
 }
 
 export class RoutingError extends Error {
@@ -121,6 +123,11 @@ export async function route(input: RouteInput): Promise<Simulation> {
   const { features, lastUser } = extractFeatures(input.messages, { maxTokens: input.maxTokens, mode: input.mode });
   let classification = classify(features, lastUser);
 
+  if (input.sessionModel) {
+    const alias = input.sessionModel;
+    const r = pickRoute(cfg, alias, [], null, `session resume → ${alias}`);
+    return { profile: profileName, features, classification, llmClassifierUsed: false, evaluations: [], route: r };
+  }
   if (override) {
     const r = pickRoute(cfg, override, [], null, `override → ${override}`, true);
     return { profile: profileName, features, classification, llmClassifierUsed: false, evaluations: [], route: r };

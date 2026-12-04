@@ -8,7 +8,8 @@ export function buildClaudeArgs(req: BackendRequest, extra: string[] = []): stri
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", req.model];
   if (req.mode === "edit") args.push("--permission-mode", "acceptEdits");
   else args.push("--permission-mode", "plan", "--disallowedTools", READONLY_DENY.join(","));
-  if (req.sessionId) args.push("--resume", req.sessionId); else args.push("--no-session-persistence");
+  if (req.sessionId) args.push("--resume", req.sessionId);
+  else if (!req.persistSession) args.push("--no-session-persistence");
   return [...args, ...extra]; // prompt goes over stdin
 }
 

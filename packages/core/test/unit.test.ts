@@ -163,6 +163,18 @@ describe("adapter flags", () => {
     expect(buildCodexArgs(req)).toEqual(expect.arrayContaining(["-s", "read-only", "-C", "/w", "-m", "m1", "--json"]));
     expect(buildCodexArgs({ ...req, mode: "edit" })).toEqual(expect.arrayContaining(["-s", "workspace-write"]));
   });
+  it("persists only opted-in sessions and passes the backend ID to the native resume command", () => {
+    const sessionId = "11111111-2222-3333-4444-555555555555";
+    expect(buildClaudeArgs(req)).toContain("--no-session-persistence");
+    expect(buildCodexArgs(req)).toContain("--ephemeral");
+    const start = { ...req, persistSession: true };
+    expect(buildClaudeArgs(start)).not.toContain("--no-session-persistence");
+    expect(buildCodexArgs(start)).not.toContain("--ephemeral");
+    expect(buildClaudeArgs({ ...start, sessionId }).slice(-2)).toEqual(["--resume", sessionId]);
+    const resume = buildCodexArgs({ ...start, sessionId }, ["--ignore-user-config"]);
+    expect(resume.slice(-4)).toEqual(["--ignore-user-config", "resume", sessionId, "-"]);
+    expect(resume.indexOf("read-only")).toBeLessThan(resume.indexOf("resume"));
+  });
 });
 
 describe("recorded CLI fixtures", () => {

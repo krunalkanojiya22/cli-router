@@ -2,7 +2,7 @@ import type { OpenAIError } from "@agent-router/schema";
 
 export class ApiError extends Error {
   constructor(
-    readonly status: 400 | 401 | 403 | 404 | 408 | 429 | 500 | 502 | 503 | 504,
+    readonly status: 400 | 401 | 403 | 404 | 408 | 409 | 429 | 500 | 502 | 503 | 504,
     message: string,
     readonly type: string = "invalid_request_error",
     readonly code: string | null = null,

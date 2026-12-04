@@ -42,9 +42,10 @@ export class FakeBackend implements Backend {
         await wait(Math.min(base, 20));
       }
       yield { type: "usage", promptTokens: estimateTokens(p), completionTokens: estimateTokens(text), costUsd: 0, estimated: true };
-      yield { type: "final", text };
+      yield { type: "final", text, sessionId: req.persistSession ? req.sessionId ?? randomUUID() : undefined };
     } catch {
       yield { type: "error", kind: "aborted", message: "aborted" };
     }
   }
 }
+import { randomUUID } from "node:crypto";

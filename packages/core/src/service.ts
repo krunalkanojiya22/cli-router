@@ -12,8 +12,10 @@ import type { Metrics } from "./observability/metrics.js";
 import { Pool, QueueTimeoutError } from "./runtime/pool.js";
 import { resolveWorkdir, WorkdirError } from "./runtime/workdir.js";
 import { estimateTokens, contentToText, countImages } from "./routing/features.js";
-import { route, RoutingError } from "./routing/engine.js";
-import type { Store } from "./store/db.js";
+import { resolveOverride, resolveProfileName, route, RoutingError } from "./routing/engine.js";
+import type { Session, Store } from "./store/db.js";
+
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export interface ExecRequest {
   virtualModel: string;
@@ -60,6 +62,7 @@ export class Gateway {
   readonly global: Pool;
   readonly active = new Map<string, { ac: AbortController; decision: Decision }>();
   private rate = new Map<string, number[]>();
+  private activeSessions = new Set<string>();
 
   constructor(private d: {
     cfg: ConfigManager; store: Store; backends: Map<string, Backend>; bus: EventBus; metrics: Metrics; log: Logger;
@@ -109,35 +112,37 @@ export class Gateway {
 
   /** Validate, authorize, route. Throws ApiError for anything that should be a 4xx before execution starts. */
   async prepare(req: ExecRequest): Promise<RunHandle> {
-    const cfg = this.d.cfg.config;
     this.checkRate(req.key);
+    if (!req.sessionId) return this.prepareRun(req);
+    if (!req.key || !SESSION_ID.test(req.sessionId)) throw E.bad("X-Session-Id must be a UUID.", "x-session-id", "invalid_session_id");
+    const keyId = req.key.id, id = req.sessionId.toLowerCase();
+    const lock = `${keyId}:${id}`;
+    if (this.activeSessions.has(lock)) throw new ApiError(409, "This session already has a turn in progress.", "invalid_request_error", "session_busy", "x-session-id");
+    this.activeSessions.add(lock);
+    try {
+      const previous = this.d.store.getSession(keyId, id);
+      return await this.prepareRun(req, { keyId, id, previous, release: () => this.activeSessions.delete(lock) });
+    } catch (err) {
+      this.activeSessions.delete(lock);
+      throw err;
+    }
+  }
 
-    let sim: Simulation;
-    // Provisional workdir for classifier calls; validated below.
+  private async prepareRun(req: ExecRequest, session?: SessionTurn): Promise<RunHandle> {
+    const cfg = this.d.cfg.config, previous = session?.previous;
     let workdir: string;
-    try { workdir = resolveWorkdir(req.workdir, cfg.workdir.default, cfg.workdir.allowedRoots); }
+    try { workdir = resolveWorkdir(req.workdir ?? previous?.workdir, cfg.workdir.default, cfg.workdir.allowedRoots); }
     catch (e) {
       if (e instanceof WorkdirError) throw new ApiError(e.code === "outside_allowlist" ? 403 : 400, e.message, "invalid_request_error", `workdir_${e.code}`, "workdir");
       throw e;
     }
 
     // Mode: header > profile > defaults. Edit needs a permitted key.
-    // Profile is needed to read its default mode, so resolve it with a readonly dry route first.
-    const profileName = cfg.virtual_models[req.virtualModel]?.profile;
-    const profileMode = profileName ? cfg.profiles[profileName]?.mode : undefined;
-    const mode: Mode = req.requestedMode ?? profileMode ?? cfg.defaults.mode;
-    if (mode === "edit" && req.key && !req.key.canEdit)
-      throw E.forbidden("This API key is not permitted to use edit mode.", "edit_not_permitted");
-    if (req.key?.allowedProfiles) {
-      const pn = profileName ?? "";
-      if (profileName && !req.key.allowedProfiles.includes(pn)) throw E.forbidden(`This API key may not use profile '${pn}'.`, "profile_not_permitted");
-    }
-
+    let profileName: string;
+    let override: string | null;
     try {
-      sim = await route({
-        config: cfg, model: req.virtualModel, messages: req.messages, mode, maxTokens: req.maxTokens,
-        overrides: req.overrides, llm: (a, p, t) => this.classifierCall(a, p, t, workdir),
-      });
+      override = resolveOverride(cfg, req.virtualModel, req.overrides);
+      profileName = resolveProfileName(cfg, req.virtualModel, override !== null);
     } catch (e) {
       if (e instanceof RoutingError) {
         if (e.code === "unknown_model") throw E.unknownModel(req.virtualModel);
@@ -145,8 +150,30 @@ export class Gateway {
       }
       throw e;
     }
-    if (req.key?.allowedProfiles && !req.key.allowedProfiles.includes(sim.profile))
-      throw E.forbidden(`This API key may not use profile '${sim.profile}'.`, "profile_not_permitted");
+    const profileMode = cfg.virtual_models[req.virtualModel] ? cfg.profiles[profileName]?.mode : undefined;
+    const mode: Mode = req.requestedMode ?? profileMode ?? cfg.defaults.mode;
+    if (mode === "edit" && req.key && !req.key.canEdit)
+      throw E.forbidden("This API key is not permitted to use edit mode.", "edit_not_permitted");
+    if (req.key?.allowedProfiles && !req.key.allowedProfiles.includes(profileName))
+      throw E.forbidden(`This API key may not use profile '${profileName}'.`, "profile_not_permitted");
+
+    let messages = req.messages;
+    if (previous) {
+      const model = cfg.models[previous.model];
+      if (previous.virtualModel !== req.virtualModel || previous.profile !== profileName || previous.workdir !== workdir ||
+          previous.mode !== mode || (override && override !== previous.model))
+        throw E.bad("This session is bound to its original model, profile, workdir, and mode.", "x-session-id", "session_mismatch");
+      if (model?.backend !== previous.backend || model.id !== previous.modelId || !cfg.backends[previous.backend]?.enabled)
+        throw new ApiError(409, "The session's original backend or model is no longer available in the configuration.", "invalid_request_error", "session_route_unavailable", "x-session-id");
+      const last = messages.findLast((message) => message.role === "user");
+      if (!last || !contentToText(last.content).trim())
+        throw E.bad("A resumed session requires a new user message.", "x-session-id", "missing_session_turn");
+      messages = [...messages.filter((message) => message.role === "system" || message.role === "developer"), last];
+    }
+    const sim = await route({
+      config: cfg, model: req.virtualModel, messages, mode, maxTokens: req.maxTokens,
+      overrides: req.overrides, sessionModel: previous?.model, llm: (a, p, t) => this.classifierCall(a, p, t, workdir),
+    });
 
     const chain = [sim.route.model, ...sim.route.fallbacks.filter((f) => f !== sim.route.model)];
     if (sim.features.images > 0) {
@@ -166,7 +193,7 @@ export class Gateway {
       details: {
         features: sim.features, classification: sim.classification, evaluations: sim.evaluations,
         llmClassifierUsed: sim.llmClassifierUsed, reason: sim.route.reason, fallbacks: sim.route.fallbacks,
-        promptPreview: previewOf(req.messages, cfg.logging.redactPrompts),
+        promptPreview: previewOf(messages, cfg.logging.redactPrompts),
       },
     };
     this.active.set(id, { ac, decision });
@@ -177,23 +204,21 @@ export class Gateway {
     const self = this;
     return {
       id, simulation: sim, mode, workdir, abort: () => ac.abort(),
-      stream: self.execute(id, req, sim, chain, mode, workdir, ac, decision),
+      stream: self.execute(id, messages, chain, mode, workdir, ac, decision, cfg, session),
     };
   }
 
   private async *execute(
-    id: string, req: ExecRequest, sim: Simulation, chain: string[], mode: Mode, workdir: string,
-    ac: AbortController, decision: Decision,
+    id: string, messages: ChatMessage[], chain: string[], mode: Mode, workdir: string,
+    ac: AbortController, decision: Decision, cfg: RouterConfig, session?: SessionTurn,
   ): AsyncGenerator<ExecEvent> {
-    const cfg = this.d.cfg.config;
     const started = Date.now();
-    const prompt = flattenMessages(req.messages);
+    const prompt = flattenMessages(messages);
     const tools: ToolActivity[] = [];
     const tried: { model: string; error: string }[] = [];
     const rawEvents: unknown[] = [];
     let text = "";
     let usage: { p?: number; c?: number; cost?: number; est: boolean } = { est: true };
-    let sessionId: string | undefined;
     let saturated = 0;
     let lastErr: { kind: ErrorKind; message: string } | null = null;
 
@@ -213,7 +238,7 @@ export class Gateway {
       this.d.metrics.observe("router_request_duration_seconds", { backend: decision.backend ?? "none" }, (decision.latencyMs ?? 0) / 1000);
       if (status !== "ok") this.d.metrics.inc("router_backend_errors_total", { backend: decision.backend ?? "none" });
       this.emit(status === "ok" ? "finished" : status === "cancelled" ? "cancelled" : "failed", id, { status, error, latencyMs: decision.latencyMs });
-      return { decision, text, toolActivity: tools, fallbacksTried: tried, sessionId };
+      return { decision, text, toolActivity: tools, fallbacksTried: tried, sessionId: status === "ok" ? session?.id : undefined };
     };
 
     try {
@@ -241,11 +266,12 @@ export class Gateway {
         decision.status = "running"; this.d.store.upsertDecision(decision);
         this.emit("started", id, { backend: m.backend, model: alias });
         let outputStarted = false, sideEffects = false, failed: { kind: ErrorKind; message: string } | null = null;
+        let backendSessionId: string | undefined;
         const toolsBefore = tools.length;
         try {
           const events = backend.run({
-            messages: req.messages, prompt, model: m.id, workdir, mode, timeoutMs: cfg.defaults.timeoutMs,
-            env: {}, sessionId: req.sessionId,
+            messages, prompt, model: m.id, workdir, mode, timeoutMs: cfg.defaults.timeoutMs,
+            env: {}, persistSession: !!session, sessionId: session?.previous?.backendSessionId,
           }, ac.signal);
           for await (const ev of events as AsyncIterable<BackendEvent>) {
             if (ev.type === "raw") { rawEvents.push(ev.event); continue; }
@@ -257,13 +283,23 @@ export class Gateway {
             } else if (ev.type === "usage") {
               usage = { p: ev.promptTokens, c: ev.completionTokens, cost: ev.costUsd, est: ev.estimated };
             } else if (ev.type === "final") {
-              if (ev.sessionId) sessionId = ev.sessionId;
+              if (ev.sessionId && SESSION_ID.test(ev.sessionId)) backendSessionId = ev.sessionId;
               if (!text && ev.text) { text = ev.text; yield { type: "text", text: ev.text }; }
             } else if (ev.type === "error") { failed = { kind: ev.kind, message: ev.message }; }
           }
         } finally { releaseB(); releaseG(); }
 
         if (!failed && ac.signal.aborted) failed = { kind: "aborted", message: "aborted" };
+        if (!failed && session) {
+          if (!backendSessionId || (session.previous && backendSessionId !== session.previous.backendSessionId)) {
+            failed = { kind: "other", message: "Backend did not confirm the expected session." };
+          } else {
+            this.d.store.saveSession({
+              id: session.id, keyId: session.keyId, backendSessionId, workdir, mode, backend: m.backend,
+              model: alias, modelId: m.id, virtualModel: decision.virtualModel, profile: decision.profile,
+            });
+          }
+        }
         if (!failed) { yield { type: "done", result: finish("ok", null) }; return; }
 
         if (failed.kind === "aborted") {
@@ -289,7 +325,9 @@ export class Gateway {
       const err = kind === "timeout" ? E.timeout(msg) : new ApiError(ERROR_KIND_STATUS[kind], msg, "api_error", "backend_error");
       yield { type: "error", error: err, result: finish(kind === "timeout" ? "timeout" : "error", msg) };
     } finally {
-      if (this.active.has(id)) { ac.abort(); finish("cancelled", "client disconnected"); }
+      try {
+        if (this.active.has(id)) { ac.abort(); finish("cancelled", "client disconnected"); }
+      } finally { session?.release(); }
     }
   }
 
@@ -300,6 +338,13 @@ export class Gateway {
   }
   get activeRuns() { return [...this.active.values()].map((a) => a.decision); }
   get queueDepth() { return [...this.pools.values()].reduce((n, p) => n + p.queued, 0); }
+}
+
+interface SessionTurn {
+  keyId: string;
+  id: string;
+  previous?: Session;
+  release(): void;
 }
 
 function previewOf(messages: ChatMessage[], redact: boolean): string {

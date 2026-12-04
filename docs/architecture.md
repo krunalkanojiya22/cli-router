@@ -8,7 +8,7 @@
         │ preload bridge            ▼
  Electron main ── in-process ──► Gateway (packages/core)
    tray · keychain · dialogs        config → routing → pools → backends → CLI processes
-                                    SQLite (decisions, keys, config history)
+                                    SQLite (decisions, keys, session mappings, config history)
 ```
 
 **Why a desktop shell around an HTTP gateway:** editors speak HTTP, so the gateway must be a real local server. The Electron app embeds it (no sidecar), supervises it, lives in the tray so the gateway stays up with the window closed, keeps the admin token in the OS keychain, and uses native folder pickers for the workdir allowlist.

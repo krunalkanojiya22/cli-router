@@ -46,7 +46,24 @@ const client = new OpenAI({ baseURL: "http://127.0.0.1:8787/v1", apiKey: process
 
 **Cursor / Continue:** set the OpenAI base URL to `http://127.0.0.1:8787/v1`, paste your router key as the API key, and use a virtual model name (`auto`, `fast`, `sonnet-5.5`) as the model. In Continue: provider `openai`, `apiBase`, `apiKey`, `model`. Tools defined by the client are ignored (`X-Router-Warning`); the agent CLI uses its own tools.
 
-Headers: `X-Workdir` (must be inside an allowed root), `X-Mode: edit` (needs an edit-permitted key), `X-Route-Backend` / `X-Route-Model` (bypass classifier), `X-Session-Id` (experimental resume, v1.1). Responses carry `X-Router-Backend|Model|Profile|Decision-Id` and an `x_router` body field.
+Headers: `X-Workdir` (must be inside an allowed root), `X-Mode: edit` (needs an edit-permitted key), `X-Route-Backend` / `X-Route-Model` (bypass classifier). Responses carry `X-Router-Backend|Model|Profile|Decision-Id` and an `x_router` body field.
+
+### Responses API and session resume
+
+`POST /v1/responses` accepts a text string or an array of text messages in `input`, optional `instructions`, and `stream: true` for named SSE events. Use `response.output_text` in the OpenAI SDK. The text endpoint supports creating responses. Continue a conversation with `X-Session-Id`; OpenAI-managed response storage, `previous_response_id`, multimodal inputs, and client tools are outside this endpoint's supported subset.
+
+```python
+from uuid import uuid4
+
+headers = {"X-Session-Id": str(uuid4())}
+first = client.responses.create(model="auto", input="My project is called Juniper.", extra_headers=headers)
+second = client.responses.create(model="auto", input="What did I call my project?", extra_headers=headers)
+print(second.output_text)
+```
+
+Send the same UUID and API key on each turn, including the first. The header works on both completion endpoints and a successful turn includes it in `x_router.session_id`. The gateway resumes the original Claude Code or Codex CLI session with the original model, profile, workdir, and mode. Subsequent turns need only the new user message and any instructions for that turn. Send edit mode again if needed to match the original mode. Concurrent turns for one session return `409 session_busy`.
+
+Requests without the header use ephemeral CLI sessions. With the header, the CLI saves conversation history locally and the gateway saves the key-scoped session mapping across restarts. The decision retention period also expires inactive mappings. CLI transcripts follow the CLI's own retention settings.
 
 Also: `GET /v1/models`, `/healthz`, `/readyz`, `/metrics` (Prometheus).
 
@@ -57,6 +74,8 @@ Also: `GET /v1/models`, `/healthz`, `/readyz`, `/metrics` (Prometheus).
 ## Dashboard
 
 Overview · Live requests (cancel kills the process) · Decisions (evidence drawer, CSV/JSON export) · Routing rules (drag to reorder, per-field validation, test panel, history) · Models & backends · Playground · API keys · Settings (workdir allowlist, raw YAML editor) · Onboarding. Built with [BoardUI](https://www.boardui.com) components; charts use Recharts with BoardUI chart tokens. Dark/light follows the system.
+
+Decisions and Live requests render rows near the viewport and keep column headers visible while scrolling. Use **Load more** in Decisions to fetch older records. CSV and JSON include every loaded record matching the current filters.
 
 ## Security
 
@@ -77,7 +96,5 @@ Read-only by default, workdir allowlist with realpath checks, hashed keys, separ
 
 ## Status / known gaps
 
-- Session resume (`X-Session-Id`) is a hook only; full resume is v1.1, as is `POST /v1/responses`.
-- Tables use sticky headers with cursor pagination, not row virtualization.
 - Usage/cost are best-effort: `usage_estimated` is true when the CLI doesn't report them.
 - Packaging produces unsigned builds; code signing/notarization needs your Apple credentials.

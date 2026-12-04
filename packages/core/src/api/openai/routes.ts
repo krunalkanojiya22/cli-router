@@ -1,14 +1,16 @@
-import { Hono } from "hono";
-import { stream, streamSSE } from "hono/streaming";
+import { Hono, type Context } from "hono";
+import { stream, streamSSE, type SSEStreamingApi } from "hono/streaming";
 import { bodyLimit } from "hono/body-limit";
 import crypto from "node:crypto";
-import { ChatRequestSchema, MODES, type KeyInfo, type Mode, type XRouter } from "@agent-router/schema";
-import type { Gateway, ExecResult } from "../../service.js";
+import { ChatRequestSchema, ResponsesRequestSchema, MODES, type ChatRequest, type KeyInfo, type Mode, type XRouter } from "@agent-router/schema";
+import type { Gateway, ExecEvent, ExecRequest, ExecResult, RunHandle } from "../../service.js";
 import type { ConfigManager } from "../../config/manager.js";
 import type { Store } from "../../store/db.js";
 import type { Backend } from "../../backends/types.js";
 import type { Metrics } from "../../observability/metrics.js";
 import { ApiError, E } from "./errors.js";
+import { responseMessages, responsesFormat } from "./responses.js";
+import { z } from "zod";
 
 type Env = { Variables: { key: KeyInfo | null } };
 
@@ -61,99 +63,138 @@ export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; store: Store;
     return c.json({ object: "list", data });
   });
 
-  app.post("/v1/chat/completions", bodyLimit({
+  const limit = bodyLimit({
     maxSize: d.cfg.config.server.bodyLimitBytes,
     onError: (c) => c.json(E.bad("Request body too large", null, "request_too_large").toBody(), 413),
-  }), async (c) => {
-    const parsed = ChatRequestSchema.safeParse(await c.req.json());
-    if (!parsed.success) {
-      const i = parsed.error.issues[0]!;
-      throw E.bad(`${i.path.join(".") || "body"}: ${i.message}`, String(i.path[0] ?? "") || null, "invalid_request");
-    }
-    const body = parsed.data;
-    const h = (n: string) => c.req.header(n) || undefined;
-    const modeHdr = h("x-mode");
-    if (modeHdr && !(MODES as readonly string[]).includes(modeHdr)) throw E.bad(`X-Mode must be one of ${MODES.join(", ")}`, "x-mode");
-    const sessionRaw = h("x-session-id") ?? body.user;
-    const sessionId = sessionRaw && /^[0-9a-f-]{36}$/i.test(sessionRaw) ? sessionRaw : undefined;
+  });
 
+  const prepare = async (c: Context<Env>, request: Pick<ExecRequest, "virtualModel" | "messages" | "maxTokens" | "hasClientTools">) => {
+    const h = (name: string) => c.req.header(name) || undefined;
+    const mode = h("x-mode");
+    if (mode && !(MODES as readonly string[]).includes(mode)) throw E.bad(`X-Mode must be one of ${MODES.join(", ")}`, "x-mode");
+    const sessionId = c.req.header("x-session-id");
+    if (sessionId === "") throw E.bad("X-Session-Id must be a UUID.", "x-session-id", "invalid_session_id");
     const handle = await d.gw.prepare({
-      virtualModel: body.model, messages: body.messages, key: c.get("key"),
-      requestedMode: modeHdr as Mode | undefined, workdir: h("x-workdir"),
-      overrides: { backend: h("x-route-backend"), model: h("x-route-model") },
-      sessionId, maxTokens: body.max_completion_tokens ?? body.max_tokens ?? null,
-      hasClientTools: !!body.tools?.length, source: "api",
+      ...request, key: c.get("key"), requestedMode: mode as Mode | undefined, workdir: h("x-workdir"),
+      overrides: { backend: h("x-route-backend"), model: h("x-route-model") }, sessionId, source: "api",
     });
-    const r = handle.simulation.route;
-    const headers: Record<string, string> = {
-      "X-Router-Backend": r.backend, "X-Router-Model": r.modelId, "X-Router-Profile": handle.simulation.profile,
-      "X-Router-Decision-Id": handle.id,
-    };
-    if (body.tools?.length) headers["X-Router-Warning"] = "client tools are ignored; the agent CLI uses its own tools";
-    for (const [k, v] of Object.entries(headers)) c.header(k, v);
-
-    const created = Math.floor(Date.now() / 1000), cid = "chatcmpl-" + crypto.randomBytes(12).toString("hex");
-    const xr = (res: ExecResult): XRouter => ({
-      decision_id: handle.id, profile: handle.simulation.profile, backend: res.decision.backend ?? r.backend,
-      model: res.decision.modelId ?? r.modelId, reason: r.reason, fallbacks_tried: res.fallbacksTried,
+    const { profile, route } = handle.simulation;
+    c.header("X-Router-Backend", route.backend);
+    c.header("X-Router-Model", route.modelId);
+    c.header("X-Router-Profile", profile);
+    c.header("X-Router-Decision-Id", handle.id);
+    if (sessionId) c.header("X-Session-Id", sessionId.toLowerCase());
+    if (request.hasClientTools) c.header("X-Router-Warning", "client tools are ignored; the agent CLI uses its own tools");
+    const router = (res: ExecResult): XRouter => ({
+      decision_id: handle.id, profile, backend: res.decision.backend ?? route.backend,
+      model: res.decision.modelId ?? route.modelId, reason: route.reason, fallbacks_tried: res.fallbacksTried,
       latency_ms: res.decision.latencyMs ?? 0, tool_activity: res.toolActivity, usage_estimated: res.decision.usageEstimated,
+      ...(res.sessionId ? { session_id: res.sessionId } : {}),
     });
-    const usage = (res: ExecResult) => ({
-      prompt_tokens: res.decision.promptTokens ?? 0, completion_tokens: res.decision.completionTokens ?? 0,
-      total_tokens: (res.decision.promptTokens ?? 0) + (res.decision.completionTokens ?? 0),
+    return { handle, router };
+  };
+
+  app.post("/v1/chat/completions", limit, async (c) => {
+    const body = await readBody(c, ChatRequestSchema);
+    const { handle, router } = await prepare(c, {
+      virtualModel: body.model, messages: body.messages,
+      maxTokens: body.max_completion_tokens ?? body.max_tokens ?? null, hasClientTools: !!body.tools?.length,
     });
-    const chunk = (delta: object, finish: string | null, extra: object = {}) =>
-      JSON.stringify({ id: cid, object: "chat.completion.chunk", created, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
+    return respond(c, handle, body.stream, chatFormat(body, router));
+  });
 
-    if (!body.stream) {
-      const onAbort = () => handle.abort();
-      c.req.raw.signal.addEventListener("abort", onAbort, { once: true });
-      let text = "";
-      try {
-        for await (const ev of handle.stream) {
-          if (ev.type === "text") text += ev.text;
-          else if (ev.type === "error") throw ev.error;
-          else if (ev.type === "done") {
-            return c.json({
-              id: cid, object: "chat.completion", created, model: body.model,
-              choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: "stop" }],
-              usage: usage(ev.result), x_router: xr(ev.result),
-            });
-          }
-        }
-      } finally { c.req.raw.signal.removeEventListener("abort", onAbort); handle.abort(); }
-      throw E.backend("Backend ended without a result");
-    }
-
-    // Streaming. Defer headers until we know whether the first event is an error, so a pre-output
-    // failure (after fallbacks) can still be returned as a proper HTTP error.
-    const it = handle.stream[Symbol.asyncIterator]();
-    const first = await it.next();
-    if (!first.done && first.value.type === "error") { handle.abort(); throw first.value.error; }
-    c.req.raw.signal.addEventListener("abort", () => handle.abort(), { once: true });
-
-    return streamSSE(c, async (s) => {
-      s.onAbort(() => { handle.abort(); void it.return?.(undefined as never); });
-      await s.writeSSE({ data: chunk({ role: "assistant", content: "" }, null) });
-      let cur: IteratorResult<import("../../service.js").ExecEvent> = first;
-      try {
-        while (!cur.done) {
-          const ev = cur.value;
-          if (ev.type === "text") await s.writeSSE({ data: chunk({ content: ev.text }, null) });
-          else if (ev.type === "done") {
-            await s.writeSSE({ data: chunk({}, "stop", { usage: usage(ev.result), x_router: xr(ev.result) }) });
-          } else if (ev.type === "error") {
-            await s.writeSSE({ data: JSON.stringify(ev.error.toBody()) });
-          }
-          if (s.aborted) break;
-          cur = await it.next();
-        }
-        await s.writeSSE({ data: "[DONE]" });
-      } finally { handle.abort(); }
+  app.post("/v1/responses", limit, async (c) => {
+    const body = await readBody(c, ResponsesRequestSchema);
+    const { handle, router } = await prepare(c, {
+      virtualModel: body.model, messages: responseMessages(body), maxTokens: body.max_output_tokens ?? null,
     });
+    return respond(c, handle, body.stream, responsesFormat(body, router));
   });
 
   app.all("/v1/*", () => { throw new ApiError(404, "Unknown API route", "invalid_request_error", "not_found"); });
   return app;
+}
+
+async function readBody<T>(c: Context<Env>, schema: z.ZodType<T, z.ZodTypeDef, unknown>): Promise<T> {
+  const parsed = schema.safeParse(await c.req.json());
+  if (parsed.success) return parsed.data;
+  const i = parsed.error.issues[0]!;
+  throw E.bad(`${i.path.join(".") || "body"}: ${i.message}`, String(i.path[0] ?? "") || null, "invalid_request");
+}
+
+interface OutputFormat {
+  json(result: ExecResult): object;
+  stream(stream: SSEStreamingApi, events: AsyncIterable<ExecEvent>): Promise<void>;
+}
+
+async function respond(c: Context<Env>, handle: RunHandle, streaming: boolean | undefined, format: OutputFormat) {
+  const signal = c.req.raw.signal;
+  if (signal.aborted) handle.abort();
+  else signal.addEventListener("abort", handle.abort, { once: true });
+  const iterator = handle.stream;
+  const close = async () => {
+    signal.removeEventListener("abort", handle.abort);
+    handle.abort();
+    await iterator.return(undefined);
+  };
+
+  if (!streaming) {
+    try {
+      for await (const ev of iterator) {
+        if (ev.type === "error") throw ev.error;
+        if (ev.type === "done") return c.json(format.json(ev.result));
+      }
+      throw E.backend("Backend ended without a result");
+    } finally { await close(); }
+  }
+
+  // Check for a failure before committing to SSE, including fallback attempts.
+  try {
+    const first = await iterator.next();
+    if (first.done) throw E.backend("Backend ended without a result");
+    if (first.value.type === "error") throw first.value.error;
+    return streamSSE(c, async (s) => {
+      s.onAbort(handle.abort);
+      async function* events() {
+        let next: IteratorResult<ExecEvent> = first;
+        while (!next.done && !s.aborted && !signal.aborted) {
+          yield next.value;
+          next = await iterator.next();
+        }
+      }
+      try { await format.stream(s, events()); } finally { await close(); }
+    });
+  } catch (err) {
+    await close();
+    throw err;
+  }
+}
+
+function chatFormat(body: ChatRequest, router: (result: ExecResult) => XRouter): OutputFormat {
+  const id = "chatcmpl-" + crypto.randomBytes(12).toString("hex");
+  const created = Math.floor(Date.now() / 1000);
+  const usage = (res: ExecResult) => {
+    const prompt = res.decision.promptTokens ?? 0, completion = res.decision.completionTokens ?? 0;
+    return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion };
+  };
+  const chunk = (delta: object, finish: string | null, extra: object = {}) =>
+    JSON.stringify({ id, object: "chat.completion.chunk", created, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
+
+  return {
+    json: (result) => ({
+      id, object: "chat.completion", created, model: body.model,
+      choices: [{ index: 0, message: { role: "assistant", content: result.text }, finish_reason: "stop" }],
+      usage: usage(result), x_router: router(result),
+    }),
+    async stream(s, events) {
+      await s.writeSSE({ data: chunk({ role: "assistant", content: "" }, null) });
+      for await (const ev of events) {
+        if (ev.type === "text") await s.writeSSE({ data: chunk({ content: ev.text }, null) });
+        else if (ev.type === "done") await s.writeSSE({ data: chunk({}, "stop", { usage: usage(ev.result), x_router: router(ev.result) }) });
+        else await s.writeSSE({ data: JSON.stringify(ev.error.toBody()) });
+      }
+      if (!s.aborted) await s.writeSSE({ data: "[DONE]" });
+    },
+  };
 }
 export { stream };

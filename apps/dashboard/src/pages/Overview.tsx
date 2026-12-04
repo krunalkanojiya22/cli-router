@@ -11,7 +11,8 @@ import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { StatusDot } from "@/components/base/badges/status-dot";
 
-const axis = { stroke: "var(--color-foreground-icon-tertiary)", fontSize: 12 };
+const axis = { stroke: "var(--color-foreground-icon-tertiary)", tick: { fill: "var(--color-text-secondary)" }, fontSize: 12 };
+const legendLabel = (label: string) => <span className="text-body-regular text-text-secondary">{label}</span>;
 const hour = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const tip = { contentStyle: { background: "var(--color-background-primary-default)", border: "1px solid var(--color-border-button-default)", borderRadius: 12, color: "var(--color-text-primary)" } };
 
@@ -40,7 +41,7 @@ export default function Overview() {
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
           <Kpi label="Requests (24h)" value={o.requests24h.toLocaleString()} />
           <Kpi label="Success rate" value={pct(o.successRate)} />
-          <Kpi label="Latency p50 / p95" value={<>{ms(o.p50)} <span className="text-body-regular text-text-tertiary">/ {ms(o.p95)}</span></>} />
+          <Kpi label="Latency p50 / p95" value={<>{ms(o.p50)} <span className="whitespace-nowrap text-body-regular text-text-tertiary">/ {ms(o.p95)}</span></>} />
           <Kpi label="Estimated cost" value={usd(o.costUsd)} hint="Only where the CLI reports it" />
           <Kpi label="Active runs" value={o.activeRuns} />
           <Kpi label="Queue depth" value={o.queueDepth} />
@@ -49,7 +50,7 @@ export default function Overview() {
 
       <Card title="Backends" bodyClassName="flex flex-wrap gap-3">
         {be.isLoading ? <LoadingRows rows={1} /> : be.isError ? <ErrorState error={be.error} /> : be.data?.filter((b) => b.enabled).length === 0 ? (
-          <EmptyState title="No backend enabled" description="Enable one in Models & backends, or run the onboarding wizard." action={<Link to="/onboarding" className="text-body-medium text-accent-600 underline">Open onboarding</Link>} />
+          <EmptyState title="No backend enabled" description="Enable one in Models & backends, or run the onboarding wizard." action={<Link to="/onboarding" className="text-body-medium text-text-accent underline">Open onboarding</Link>} />
         ) : be.data?.filter((b) => b.enabled).map((b) => (
           <div key={b.id} className="flex min-w-56 items-center gap-3 rounded-2xl border border-border-button-default px-4 py-3">
             <StatusDot color={b.ok ? "green" : "yellow"} />
@@ -67,7 +68,7 @@ export default function Overview() {
             <div role="img" aria-label="Stacked area chart of requests per hour by backend" className="h-64">
               <ResponsiveContainer><AreaChart data={series}>
                 <CartesianGrid stroke="var(--color-separator-border)" vertical={false} />
-                <XAxis dataKey="t" tickFormatter={hour} {...axis} /><YAxis allowDecimals={false} {...axis} width={32} /><Tooltip labelFormatter={(t) => hour(Number(t))} {...tip} /><Legend />
+                <XAxis dataKey="t" tickFormatter={hour} {...axis} /><YAxis allowDecimals={false} {...axis} width={32} /><Tooltip labelFormatter={(t) => hour(Number(t))} {...tip} /><Legend formatter={legendLabel} />
                 {backends.map((b, i) => <Area key={b} type="monotone" dataKey={b} stackId="1" stroke={CHART[i % 5]} fill={CHART[i % 5]} fillOpacity={0.5} />)}
               </AreaChart></ResponsiveContainer>
             </div>)}
@@ -77,8 +78,8 @@ export default function Overview() {
             <div role="img" aria-label={`Donut chart of routing by model: ${donut.map((d) => `${d.name} ${d.value}`).join(", ")}`} className="h-64">
               <ResponsiveContainer><PieChart>
                 <Pie data={donut} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="85%" stroke="var(--color-background-primary-default)" strokeWidth={3}>
-                  {donut.map((_, i) => <Cell key={i} fill={CHART[i % 5]} />)}
-                </Pie><Tooltip {...tip} /><Legend />
+                  {donut.map(({ name, value }, i) => <Cell key={name} fill={CHART[i % 5]} aria-label={`${name}: ${value} requests`} />)}
+                </Pie><Tooltip {...tip} /><Legend formatter={legendLabel} />
               </PieChart></ResponsiveContainer>
             </div>)}
         </Card>
@@ -88,7 +89,7 @@ export default function Overview() {
               <ResponsiveContainer><LineChart data={series}>
                 <CartesianGrid stroke="var(--color-separator-border)" vertical={false} />
                 <XAxis dataKey="t" tickFormatter={hour} {...axis} /><YAxis {...axis} width={44} /><Tooltip labelFormatter={(t) => hour(Number(t))} {...tip} /><Legend />
-                <Line type="monotone" dataKey="p50" stroke={CHART[0]} strokeWidth={2} dot={false} /><Line type="monotone" dataKey="p95" stroke={CHART[2]} strokeWidth={2} dot={false} />
+                <Line type="monotone" dataKey="p50" stroke={CHART[0]} strokeWidth={2} dot={series.length === 1} /><Line type="monotone" dataKey="p95" stroke={CHART[2]} strokeWidth={2} dot={series.length === 1} />
               </LineChart></ResponsiveContainer>
             </div>)}
         </Card>
@@ -98,14 +99,14 @@ export default function Overview() {
               <ResponsiveContainer><LineChart data={series}>
                 <CartesianGrid stroke="var(--color-separator-border)" vertical={false} />
                 <XAxis dataKey="t" tickFormatter={hour} {...axis} /><YAxis unit="%" {...axis} width={44} /><Tooltip labelFormatter={(t) => hour(Number(t))} {...tip} />
-                <Line type="monotone" dataKey="errorPct" name="Error %" stroke={CHART[2]} strokeWidth={2} dot={false} />
+                <Line type="monotone" dataKey="errorPct" name="Error %" stroke={CHART[2]} strokeWidth={2} dot={series.length === 1} />
               </LineChart></ResponsiveContainer>
             </div>)}
         </Card>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <Card title="Latest decisions" actions={<Link className="text-body-medium text-accent-600 hover:underline" to="/decisions">View all</Link>}>
+        <Card title="Latest decisions" actions={<Link className="text-body-medium text-text-accent hover:underline" to="/decisions">View all</Link>}>
           {feed.isLoading ? <LoadingRows /> : feed.isError ? <ErrorState error={feed.error} /> : !feed.data?.items.length ? <EmptyState title="No decisions yet" /> : (
             <ul className="divide-y divide-separator-border">
               {feed.data.items.map((d) => (

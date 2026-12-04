@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { Decision, LifecycleEvent } from "@agent-router/schema";
 import { adminApi } from "@/lib/api";
@@ -7,21 +7,34 @@ import { ms } from "@/lib/format";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { Select, SelectItem } from "@/components/base/select/select";
-import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
+import { TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/components/base/table/table";
+import { TableText, VirtualizedTable } from "@/components/ui/virtualized-table";
 import { toast } from "@/components/base/toast/toast";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
 import { Card, EmptyState, ErrorState, LoadingRows, Mono, PageHeader, StatusChip } from "@/components/ui/kit";
 
 const STATUSES = ["all", "queued", "running", "ok", "error", "timeout", "cancelled"];
+const Clock = createContext(0);
+
+function LiveClock({ children }: PropsWithChildren) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, []);
+  return <Clock.Provider value={now}>{children}</Clock.Provider>;
+}
+
+function LiveElapsed({ createdAt }: { createdAt: number }) {
+  return ms(useContext(Clock) - createdAt);
+}
 
 export default function Live() {
   const act = useQuery({ queryKey: ["active"], queryFn: adminApi.active, refetchInterval: 4000 });
   const recent = useQuery({ queryKey: ["recent"], queryFn: () => adminApi.decisions({ limit: "40" }), refetchInterval: 4000 });
   const [filter, setFilter] = useState("all");
   const [paused, setPaused] = useState(false);
-  const [now, setNow] = useState(Date.now());
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 500); return () => clearInterval(t); }, []);
+  const box = useRef<HTMLTableElement>(null);
   useAdminEvents((_t: string, _e: LifecycleEvent) => { void act.refetch(); void recent.refetch(); });
 
   const rows = useMemo(() => {
@@ -32,7 +45,11 @@ export default function Live() {
   }, [act.data, recent.data, filter]);
   useEffect(() => { if (!paused) box.current?.scrollTo({ top: 0 }); }, [rows, paused]);
 
-  const cancel = async (id: string) => { try { await adminApi.cancel(id); toast.success("Cancelled", { description: "The backend process was killed." }); void act.refetch(); } catch (e) { toast.error("Could not cancel", { description: (e as Error).message }); } };
+  const refetchActive = act.refetch;
+  const cancel = useCallback(async (id: string) => {
+    try { await adminApi.cancel(id); toast.success("Cancelled", { description: "The backend process was killed." }); void refetchActive(); }
+    catch (e) { toast.error("Could not cancel", { description: (e as Error).message }); }
+  }, [refetchActive]);
 
   return (
     <>
@@ -43,23 +60,24 @@ export default function Live() {
           </Select>
           <Button variant="secondary" size="small" onClick={() => setPaused((p) => !p)}>{paused ? "Resume auto-scroll" : "Pause auto-scroll"}</Button>
         </>} />
-      <Card bodyClassName="p-0">
+      <Card className="overflow-hidden" bodyClassName="p-0">
         {act.isError ? <ErrorState error={act.error} onRetry={() => act.refetch()} /> : recent.isLoading ? <div className="p-5"><LoadingRows /></div> : rows.length === 0 ? <EmptyState title="No requests" description="Nothing matches this filter yet." /> : (
-          <div ref={box} className="max-h-[70vh] overflow-y-auto">
-            <Table aria-label="Live requests" size="sm">
+          <LiveClock>
+            <VirtualizedTable ref={box} aria-label="Live requests" className="max-h-[70vh]">
               <TableHeader>
-                <TableColumn isRowHeader>Status</TableColumn><TableColumn>Route</TableColumn><TableColumn>Elapsed</TableColumn>
-                <TableColumn>Workdir</TableColumn><TableColumn>Mode</TableColumn><TableColumn>Action</TableColumn>
+                <TableColumn isRowHeader width={92}>Status</TableColumn><TableColumn width="1fr" minWidth={110}>Route</TableColumn>
+                <TableColumn width={68}>Elapsed</TableColumn><TableColumn width="2fr" minWidth={160}>Workdir</TableColumn>
+                <TableColumn width={76}>Mode</TableColumn><TableColumn width={80}>Action</TableColumn>
               </TableHeader>
-              <TableBody>
-                {rows.map((d) => {
+              <TableBody items={rows} dependencies={[cancel]}>
+                {(d) => {
                   const live = d.status === "running" || d.status === "queued";
                   return (
-                    <TableRow key={d.id} id={d.id}>
+                    <TableRow id={d.id}>
                       <TableCell><StatusChip status={d.status} /></TableCell>
-                      <TableCell>{d.virtualModel} → <b className="font-medium">{d.backend ?? "?"}</b>/{d.model ?? "?"}</TableCell>
-                      <TableCell className="tabular-nums">{live ? ms(now - d.createdAt) : ms(d.latencyMs)}</TableCell>
-                      <TableCell><Mono>{d.workdir ?? "–"}</Mono></TableCell>
+                      <TableCell><TableText>{`${d.virtualModel} → ${d.backend ?? "?"}/${d.model ?? "?"}`}</TableText></TableCell>
+                      <TableCell className="tabular-nums">{live ? <LiveElapsed createdAt={d.createdAt} /> : ms(d.latencyMs)}</TableCell>
+                      <TableCell><span className="line-clamp-2 wrap-anywhere" title={d.workdir ?? undefined}><Mono>{d.workdir ?? "–"}</Mono></span></TableCell>
                       <TableCell><Chip variant="caption" color={d.mode === "edit" ? "orange" : "gray"}>{d.mode}</Chip></TableCell>
                       <TableCell>{live && (
                         <ModalTrigger>
@@ -67,10 +85,10 @@ export default function Live() {
                           <AlertDialog title="Cancel this request?" description="The agent process is killed immediately. Partial work in edit mode is not rolled back." confirmLabel="Cancel request" cancelLabel="Keep running" onConfirm={() => cancel(d.id)} />
                         </ModalTrigger>)}</TableCell>
                     </TableRow>);
-                })}
+                }}
               </TableBody>
-            </Table>
-          </div>)}
+            </VirtualizedTable>
+          </LiveClock>)}
       </Card>
     </>
   );

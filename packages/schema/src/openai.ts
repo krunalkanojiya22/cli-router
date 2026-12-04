@@ -24,6 +24,32 @@ export const ChatRequestSchema = z.object({
 }).passthrough();
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
+const ResponseMessageSchema = z.object({
+  type: z.literal("message").optional(),
+  role: z.enum(["system", "developer", "user", "assistant"]),
+  content: z.union([z.string(), z.array(z.object({
+    type: z.enum(["input_text", "output_text"]),
+    text: z.string(),
+  })).min(1)]),
+});
+
+export const ResponsesRequestSchema = z.object({
+  model: z.string().min(1),
+  input: z.union([z.string().min(1), z.array(ResponseMessageSchema).min(1)]),
+  instructions: z.string().nullish(),
+  stream: z.boolean().optional(),
+  max_output_tokens: z.number().int().positive().nullish(),
+  metadata: z.record(z.string()).nullish(),
+  store: z.literal(false).optional(),
+  background: z.literal(false).nullish(),
+  previous_response_id: z.null().optional(),
+  conversation: z.null().optional(),
+  tools: z.array(z.unknown()).max(0).nullish(),
+  tool_choice: z.enum(["auto", "none"]).nullish(),
+  text: z.object({ format: z.object({ type: z.literal("text") }).optional() }).nullish(),
+}).passthrough();
+export type ResponsesRequest = z.infer<typeof ResponsesRequestSchema>;
+
 export const ToolActivitySchema = z.object({ tool: z.string(), summary: z.string() });
 export type ToolActivity = z.infer<typeof ToolActivitySchema>;
 
@@ -37,6 +63,7 @@ export const XRouterSchema = z.object({
   latency_ms: z.number(),
   tool_activity: z.array(ToolActivitySchema),
   usage_estimated: z.boolean(),
+  session_id: z.string().optional(),
 });
 export type XRouter = z.infer<typeof XRouterSchema>;
 

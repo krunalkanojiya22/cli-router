@@ -2,11 +2,24 @@ import Database from "better-sqlite3";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { Decision, KeyInfo, CreateKeyInput } from "@agent-router/schema";
+import type { Decision, KeyInfo, CreateKeyInput, Mode } from "@agent-router/schema";
 
 export interface DecisionFilter {
   from?: number; to?: number; backend?: string; model?: string; profile?: string;
   status?: string; q?: string; cursor?: string; limit?: number;
+}
+
+export interface Session {
+  keyId: string;
+  id: string;
+  backendSessionId: string;
+  virtualModel: string;
+  profile: string;
+  backend: string;
+  model: string;
+  modelId: string;
+  workdir: string;
+  mode: Mode;
 }
 
 export class Store {
@@ -23,7 +36,7 @@ export class Store {
         prompt_tokens INTEGER, completion_tokens INTEGER, usage_estimated INTEGER NOT NULL DEFAULT 1,
         cost_usd REAL, error TEXT, search_text TEXT, details TEXT
       );
-      CREATE INDEX IF NOT EXISTS idx_dec_created ON decisions(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_dec_created_id ON decisions(created_at DESC, id DESC);
       CREATE TABLE IF NOT EXISTS api_keys (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL UNIQUE,
         created_at INTEGER NOT NULL, last_used_at INTEGER, allowed_profiles TEXT, rate_limit_per_min INTEGER,
@@ -32,6 +45,12 @@ export class Store {
       CREATE TABLE IF NOT EXISTS config_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL,
         yaml TEXT NOT NULL, diff TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS sessions (
+        key_id TEXT NOT NULL, id TEXT NOT NULL, backend_session_id TEXT NOT NULL,
+        virtual_model TEXT NOT NULL, profile TEXT NOT NULL, backend TEXT NOT NULL,
+        model TEXT NOT NULL, model_id TEXT NOT NULL, workdir TEXT NOT NULL,
+        mode TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (key_id, id)
       );
     `);
   }
@@ -75,24 +94,51 @@ export class Store {
     for (const [col, v] of [["backend", f.backend], ["model", f.model], ["profile", f.profile], ["status", f.status]] as const)
       if (v) { where.push(`${col} = ?`); p.push(v); }
     if (f.q) { where.push("search_text LIKE ? ESCAPE '\\'"); p.push(`%${f.q.replace(/[\\%_]/g, "\\$&")}%`); }
-    if (f.cursor) { where.push("created_at < ?"); p.push(Number(f.cursor)); }
+    if (f.cursor) {
+      const separator = f.cursor.indexOf(":");
+      if (separator < 0) {
+        where.push("created_at < ?");
+        p.push(Number(f.cursor)); // existing timestamp-only cursors
+      } else {
+        where.push("(created_at, id) < (?, ?)");
+        p.push(Number(f.cursor.slice(0, separator)), f.cursor.slice(separator + 1));
+      }
+    }
     const limit = Math.min(f.limit ?? 50, 500);
     const rows = this.db.prepare(
-      `SELECT * FROM decisions ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC LIMIT ?`,
+      `SELECT * FROM decisions ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at DESC, id DESC LIMIT ?`,
     ).all(...p, limit + 1) as Record<string, unknown>[];
     const items = rows.slice(0, limit).map((r) => this.rowToDecision(r));
     // list view omits heavy details
     for (const i of items) delete i.details;
-    return { items, nextCursor: rows.length > limit ? String(items[items.length - 1]!.createdAt) : null };
+    const last = items.at(-1);
+    const nextCursor = last && rows.length > limit ? `${last.createdAt}:${last.id}` : null;
+    return { items, nextCursor };
   }
   pruneDecisions(retentionDays: number) {
-    this.db.prepare("DELETE FROM decisions WHERE created_at < ?").run(Date.now() - retentionDays * 86_400_000);
+    const cutoff = Date.now() - retentionDays * 86_400_000;
+    this.db.prepare("DELETE FROM decisions WHERE created_at < ?").run(cutoff);
+    this.db.prepare("DELETE FROM sessions WHERE updated_at < ?").run(cutoff);
   }
   /** Recent finished rows for stats. */
   statsRows(since: number) {
     return this.db.prepare(
       "SELECT created_at, backend, model, status, latency_ms, cost_usd FROM decisions WHERE created_at >= ? ORDER BY created_at",
     ).all(since) as { created_at: number; backend: string | null; model: string | null; status: string; latency_ms: number | null; cost_usd: number | null }[];
+  }
+
+  getSession(keyId: string, id: string): Session | undefined {
+    return this.db.prepare(`
+      SELECT key_id AS keyId, id, backend_session_id AS backendSessionId, virtual_model AS virtualModel,
+        profile, backend, model, model_id AS modelId, workdir, mode FROM sessions WHERE key_id=? AND id=?
+    `).get(keyId, id) as Session | undefined;
+  }
+  saveSession(s: Session) {
+    this.db.prepare(`
+      INSERT INTO sessions (key_id,id,backend_session_id,virtual_model,profile,backend,model,model_id,workdir,mode,updated_at)
+      VALUES (@keyId,@id,@backendSessionId,@virtualModel,@profile,@backend,@model,@modelId,@workdir,@mode,@updatedAt)
+      ON CONFLICT(key_id,id) DO UPDATE SET updated_at=@updatedAt
+    `).run({ ...s, updatedAt: Date.now() });
   }
 
   // ---- api keys ----

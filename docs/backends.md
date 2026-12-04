@@ -14,8 +14,8 @@ Recorded from `--help` and real runs on this machine (claude 2.1.336, codex-cli 
 | Model | `--model <id-or-alias>` |
 | Read-only (default) | `--permission-mode plan --disallowedTools Edit,Write,NotebookEdit,Bash` |
 | Edit mode | `--permission-mode acceptEdits` |
-| No session on disk | `--no-session-persistence` (omitted when resuming) |
-| Resume (experimental, v1.1) | `--resume <session-id>` |
+| No session on disk | `--no-session-persistence` (omitted for session opt-in) |
+| Resume | `--resume <backend-session-id>` |
 | Prompt | stdin |
 | Working dir | the process `cwd` |
 
@@ -30,7 +30,8 @@ Event shapes used: `stream_event` → `content_block_delta.delta.text_delta` (te
 | Sandbox | `-s read-only` (default) / `-s workspace-write` (edit) |
 | Working dir | `-C <dir>` |
 | Outside a git repo | `--skip-git-repo-check` |
-| No session on disk | `--ephemeral` |
+| No session on disk | `--ephemeral` (omitted for session opt-in) |
+| Resume | `exec [flags] resume <backend-session-id> -` |
 | Prompt | `-` (stdin) |
 
 Events: `thread.started`, `turn.started`, `item.completed` (`agent_message`, plus `command_execution` / `file_change` / `mcp_tool_call` / `web_search` mapped to tool activity), `turn.completed` (usage). Fixture: `codex-hello.jsonl`. The tool-item mappings come from codex's documented item types, **not** from a recorded run, so they are the least-verified part.
@@ -40,7 +41,7 @@ Events: `thread.started`, `turn.started`, `item.completed` (`agent_message`, plu
 - **Your own CLI setup is loaded.** Spawned `claude` sessions run your SessionStart hooks and `CLAUDE.md`; on this machine a one-word prompt used ~50k prompt tokens (~$0.20). Trim it with `extraArgs`, e.g. `extraArgs: ["--disable-slash-commands"]` (see `claude --help` for `--setting-sources`, `--bare`). `codex` accepts `--ignore-user-config`. `extraArgs` apply at startup (restart to change).
 - Codex prints MCP/approval warnings to stderr; they are captured to logs, not returned to clients.
 - `--model haiku` is passed through as-is; which model actually answers is decided by the CLI. Use **Verify** in the dashboard or `router doctor --verify` to confirm an id works.
-- Client tool definitions are ignored (`X-Router-Warning`); the CLIs use their own tools, summarised in `x_router.tool_activity`.
+- Chat Completions ignores client tool definitions (`X-Router-Warning`); Responses rejects them. The CLIs use their own tools, summarised in `x_router.tool_activity`.
 - Images: neither adapter forwards images in v1; requests with images get a 400 (`unsupported_content`).
 
 ## Message flattening
@@ -50,3 +51,5 @@ Events: `thread.started`, `turn.started`, `item.completed` (`agent_message`, plu
 ## fake backend
 
 Deterministic; powers tests and demo mode. Prompt markers: `[[fail]]`, `[[rate_limit]]`, `[[hang]]`, `[[slow]]`, `[[tool]]`. Config: `latencyMs`, `failRate`.
+
+The fake backend exercises session routing and IDs with deterministic echo output. Claude Code and Codex CLI supply conversational memory.

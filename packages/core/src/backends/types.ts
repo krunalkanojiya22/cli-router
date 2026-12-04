@@ -10,7 +10,9 @@ export interface BackendRequest {
   mode: Mode;
   timeoutMs: number;
   env: Record<string, string>;
-  /** Only set when the client sent a valid session id. Resume is experimental (v1.1). */
+  /** Whether the gateway opted in to saving this conversation in the CLI. */
+  persistSession?: boolean;
+  /** Backend-issued ID for an existing conversation owned by this key. */
   sessionId?: string;
 }
 

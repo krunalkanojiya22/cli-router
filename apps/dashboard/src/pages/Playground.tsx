@@ -132,7 +132,7 @@ export default function Playground() {
       <Card title="Code snippets" description="Prefilled with your gateway URL and the selected virtual model.">
         <Tabs><TabList aria-label="Snippet language"><Tab id="curl">curl</Tab><Tab id="python">OpenAI Python</Tab><Tab id="js">OpenAI JS</Tab></TabList>
           {(["curl", "python", "js"] as const).map((k) => (
-            <TabPanel key={k} id={k} className="pt-3"><pre className="overflow-auto rounded-2xl bg-background-secondary-default p-3 font-mono text-caption-1-regular text-text-secondary">{snippets[k]}</pre>
+            <TabPanel key={k} id={k} className="pt-3"><pre tabIndex={0} className="overflow-auto rounded-2xl bg-background-secondary-default p-3 font-mono text-caption-1-regular text-text-secondary focus-visible:ring-2 focus-visible:ring-border-focus-ring">{snippets[k]}</pre>
               <Button className="mt-2" variant="secondary" size="small" onClick={async () => toast((await copy(snippets[k])) ? "Copied" : "Copy failed")}>Copy</Button></TabPanel>))}
         </Tabs>
       </Card>

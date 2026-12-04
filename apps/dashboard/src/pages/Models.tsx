@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RiAddLine, RiDeleteBinLine, RiEditLine } from "@remixicon/react";
-import { adminApi, gatewayUrl } from "@/lib/api";
+import { adminApi } from "@/lib/api";
 import { patchConfig } from "@/lib/configPatch";
 import { Button } from "@/components/base/buttons/button";
 import { IconButton } from "@/components/base/buttons/icon-button";
@@ -14,7 +14,6 @@ import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from 
 import { AlertDialog, Modal, ModalBody, ModalFooter, ModalHeader, ModalTrigger } from "@/components/base/modal/modal";
 import { toast } from "@/components/base/toast/toast";
 import { Card, EmptyState, ErrorState, LoadingRows, Mono, PageHeader } from "@/components/ui/kit";
-import { useEffect } from "react";
 
 type Issue = { path: string; message: string };
 
@@ -28,12 +27,6 @@ export default function Models() {
   const [editing, setEditing] = useState<{ alias: string; backend: string; id: string; notes: string; isNew: boolean } | null>(null);
   const [vmEdit, setVmEdit] = useState<{ name: string; profile: string } | null>(null);
   const [issues, setIssues] = useState<Issue[]>([]);
-  const [published, setPublished] = useState<{ id: string }[] | null>(null);
-
-  useEffect(() => {
-    if (!cfg.data) return;
-    fetch(gatewayUrl() + "/healthz").then(() => setPublished(Object.keys(cfg.data!.parsed.virtual_models).map((id) => ({ id })))).catch(() => setPublished(Object.keys(cfg.data!.parsed.virtual_models).map((id) => ({ id }))));
-  }, [cfg.data]);
 
   const saveBackend = useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: Record<string, unknown> }) => patchConfig(cfg.data!.raw, (doc) => { for (const [k, v] of Object.entries(patch)) { if (v === "" || v === undefined) doc.deleteIn(["backends", id, k]); else doc.setIn(["backends", id, k], v); } }),
@@ -105,7 +98,7 @@ export default function Models() {
                 <IconButton aria-label={`Delete ${name}`} icon={RiDeleteBinLine} onClick={async () => { const r = await adminApi.deleteVirtual(name); if (r.ok) { toast.success("Deleted"); refresh(); } else toast.error("Cannot delete", { description: r.issues[0]?.message }); }} /></div></TableCell></TableRow>))}</TableBody>
         </Table>
         <div className="border-t border-separator-border p-5"><p className="mb-2 text-body-medium text-text-primary">Preview: <Mono>GET /v1/models</Mono></p>
-          <pre className="rounded-xl bg-background-secondary-default p-3 font-mono text-caption-1-regular text-text-secondary">{JSON.stringify({ object: "list", data: (published ?? []).map((m) => ({ id: m.id, object: "model", owned_by: "agent-router" })) }, null, 2)}</pre></div>
+          <pre className="rounded-xl bg-background-secondary-default p-3 font-mono text-caption-1-regular text-text-secondary">{JSON.stringify({ object: "list", data: Object.keys(c.virtual_models).map((id) => ({ id, object: "model", owned_by: "agent-router" })) }, null, 2)}</pre></div>
       </Card>
 
       <Modal isOpen={!!editing} onOpenChange={(o) => !o && setEditing(null)}>
