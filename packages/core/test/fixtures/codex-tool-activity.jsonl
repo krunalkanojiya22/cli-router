@@ -1,0 +1,9 @@
+{"type":"thread.started","thread_id":"11111111-2222-4333-8444-555555555555"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I’ll read `fixture.txt` and append the requested line with `apply_patch`."}}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'cat fixture.txt'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/zsh -lc 'cat fixture.txt'","aggregated_output":"fixture input\n","exit_code":0,"status":"completed"}}
+{"type":"item.started","item":{"id":"item_2","type":"file_change","changes":[{"path":"/fixture-workspace/fixture.txt","kind":"update"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_2","type":"file_change","changes":[{"path":"/fixture-workspace/fixture.txt","kind":"update"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"Fixture updated."}}
+{"type":"turn.completed","usage":{"input_tokens":72426,"cached_input_tokens":54912,"cache_write_input_tokens":0,"output_tokens":94,"reasoning_output_tokens":0}}

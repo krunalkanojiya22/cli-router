@@ -42,11 +42,10 @@ Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a 
 - The sample `router.yaml` runs on the fake backend (demo mode). Desktop first-run copies it and sets the workdir to `<userData>/workspace`.
 
 ## Known gaps / next work (priority order)
-1. Codex tool-activity mapping (`command_execution`, `file_change`, ...) comes from documented types, not a recorded run: capture a real tool-using run as a fixture.
-2. Spawned `claude` loads the user's hooks/CLAUDE.md (~50k tokens per call). Consider a sensible default `extraArgs` after checking `claude --help`.
-3. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
-4. Changes to `backends.*.command` / `extraArgs` apply only after restart.
-5. Dashboard bundle: main chunk ~720 kB; split vendor chunks.
+1. Spawned `claude` loads the user's hooks/CLAUDE.md (~50k tokens per call). Consider a sensible default `extraArgs` after checking `claude --help`.
+2. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
+3. Changes to `backends.*.command` / `extraArgs` apply only after restart.
+4. Dashboard bundle: main chunk ~720 kB; split vendor chunks.
 
 ## Gotchas learned
 - `claude --model haiku` output reported a different model in the stream; verify ids with the dashboard's Verify button or `router doctor --verify`.

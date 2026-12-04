@@ -34,7 +34,9 @@ Event shapes used: `stream_event` → `content_block_delta.delta.text_delta` (te
 | Resume | `exec [flags] resume <backend-session-id> -` |
 | Prompt | `-` (stdin) |
 
-Events: `thread.started`, `turn.started`, `item.completed` (`agent_message`, plus `command_execution` / `file_change` / `mcp_tool_call` / `web_search` mapped to tool activity), `turn.completed` (usage). Fixture: `codex-hello.jsonl`. The tool-item mappings come from codex's documented item types, **not** from a recorded run, so they are the least-verified part.
+Events: `thread.started`, `turn.started`, `item.completed` (`agent_message`, plus `command_execution` / `file_change` / `mcp_tool_call` / `web_search` mapped to tool activity), `turn.completed` (usage). The MCP and web-search mappings follow the documented event types.
+
+`packages/core/test/fixtures/codex-tool-activity.jsonl` records a live Codex CLI 0.174.0 turn using `exec --json --skip-git-repo-check --ephemeral --ignore-user-config --ignore-rules -s workspace-write` in a temporary directory. The prompt asked Codex to read a synthetic `fixture.txt` with `cat` and append a line using `apply_patch`. The fixture replaces the thread UUID and absolute workdir and retains the observed JSONL event order and payload fields. The replay test checks that the two tool completions produce one entry each and that the turn still reports text and usage.
 
 ## Things worth knowing
 

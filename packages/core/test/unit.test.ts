@@ -194,6 +194,19 @@ describe("recorded CLI fixtures", () => {
     expect(evs.find((e) => e.type === "usage")).toMatchObject({ promptTokens: 32305, completionTokens: 9 });
     expect(st.threadId).toBeTruthy();
   });
+  it("reports completed Codex shell and file tool activity once in recording order", () => {
+    const state: { text: string; threadId?: string } = { text: "" };
+    const events = lines("codex-tool-activity.jsonl").flatMap((line) => parseCodexLine(line, state));
+    expect(events.filter((event) => event.type === "tool")).toEqual([
+      { type: "tool", tool: "shell", summary: "/bin/zsh -lc 'cat fixture.txt'" },
+      { type: "tool", tool: "edit_file", summary: "/fixture-workspace/fixture.txt" },
+    ]);
+    expect(events.filter((event) => event.type === "error")).toEqual([]);
+    expect(events.at(-2)).toEqual({ type: "usage", estimated: false, promptTokens: 72426, completionTokens: 94 });
+    const text = events.flatMap((event) => event.type === "text_delta" ? [event.text] : []).join("");
+    expect(text).toContain("\n\nFixture updated.");
+    expect(events.at(-1)).toEqual({ type: "final", text, sessionId: "11111111-2222-4333-8444-555555555555" });
+  });
   it("claude tool_use becomes a tool event once", () => {
     const st = { sawText: true, seenTools: new Set<string>() };
     const l = JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: "/a/b.ts" } }] } });
