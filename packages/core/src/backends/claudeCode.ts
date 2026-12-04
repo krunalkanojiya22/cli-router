@@ -55,7 +55,16 @@ export function parseClaudeLine(line: string, state: { sawText: boolean; seenToo
 export class ClaudeCodeBackend implements Backend {
   readonly id = "claude-code";
   readonly supportsImages = false;
-  constructor(private command = "claude", private extraArgs: string[] = []) {}
+  private detectedExtraArgs?: Promise<string[]>;
+  constructor(private command = "claude", private extraArgs?: string[]) {}
+
+  private resolveExtraArgs() {
+    if (this.extraArgs !== undefined) return this.extraArgs;
+    // Probe once per configured command. Older releases can continue without the flag.
+    return this.detectedExtraArgs ??= runOnce(this.command, ["--help"]).then((r) =>
+      r.ok && /^\s*--safe-mode(?:\s|$)/m.test(r.stdout) ? ["--safe-mode"] : [],
+    );
+  }
 
   async isAvailable() {
     const r = await runOnce(this.command, ["--version"]);
@@ -63,8 +72,13 @@ export class ClaudeCodeBackend implements Backend {
   }
 
   async *run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent> {
+    const extraArgs = await this.resolveExtraArgs();
+    if (signal.aborted) {
+      yield { type: "error", kind: "aborted", message: "aborted" };
+      return;
+    }
     const proc = spawnLines({
-      command: this.command, args: buildClaudeArgs(req, this.extraArgs), cwd: req.workdir, env: minimalEnv(req.env),
+      command: this.command, args: buildClaudeArgs(req, extraArgs), cwd: req.workdir, env: minimalEnv(req.env),
       stdin: req.prompt, timeoutMs: req.timeoutMs, signal,
     });
     const state = { sawText: false, seenTools: new Set<string>() };

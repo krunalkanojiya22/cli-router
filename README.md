@@ -91,7 +91,7 @@ Read-only by default, workdir allowlist with realpath checks, hashed keys, separ
 | 400 `workdir_not_found` | The default workdir doesn't exist; fix `workdir.default` |
 | 403 `edit_not_permitted` | Create/enable a key with edit permission, and send `X-Mode: edit` |
 | 429 `concurrency_limit_exceeded` | Raise `backends.<id>.maxConcurrency` or `queueTimeoutMs` |
-| Claude calls are slow/expensive | Your hooks/CLAUDE.md load into each spawned session; use `extraArgs` (docs/backends.md) |
+| Claude startup customizations | Omit `backends.claude-code.extraArgs` for safe mode on supported releases. Set it to `[]` to load your usual hooks and `CLAUDE.md`. [Backend flags](docs/backends.md) |
 | Port in use | Change `server.port` / `adminPort` in `router.yaml`, restart |
 
 ## Status / known gaps

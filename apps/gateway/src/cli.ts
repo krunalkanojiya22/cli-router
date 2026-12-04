@@ -22,8 +22,8 @@ const USAGE = `router <command>
 
 options: --config <router.yaml>  --data <dir>`;
 
-function backendFor(id: string, command?: string): Backend {
-  return id === "claude-code" ? new ClaudeCodeBackend(command ?? "claude") : id === "codex" ? new CodexBackend(command ?? "codex") : new FakeBackend();
+function backendFor(id: string, command?: string, extraArgs?: string[]): Backend {
+  return id === "claude-code" ? new ClaudeCodeBackend(command ?? "claude", extraArgs) : id === "codex" ? new CodexBackend(command ?? "codex", extraArgs) : new FakeBackend();
 }
 
 async function doctor() {
@@ -35,9 +35,12 @@ async function doctor() {
   ok(`config ${configPath} is valid`);
   const cfg = r.config;
   const used = new Set(Object.values(cfg.models).map((m) => m.backend));
+  const backends = new Map<string, Backend>();
   for (const [id, b] of Object.entries(cfg.backends)) {
     if (!b.enabled) { console.log(`${c.dim("–")} backend ${id} disabled`); continue; }
-    const st = await backendFor(id, b.command).isAvailable();
+    const backend = backendFor(id, b.command, b.extraArgs);
+    backends.set(id, backend);
+    const st = await backend.isAvailable();
     if (st.ok) ok(`backend ${id} available ${c.dim(st.version ?? "")}`);
     else if (used.has(id)) no(`backend ${id} unavailable: ${st.error}`);
     else console.log(`${c.yellow("!")} backend ${id} unavailable (${st.error}) but no model uses it`);
@@ -46,7 +49,7 @@ async function doctor() {
     if (/^<.*>$/.test(m.id)) { no(`model ${alias}: id is still a placeholder (${m.id})`); continue; }
     if (!cfg.backends[m.backend]?.enabled) { console.log(`${c.yellow("!")} model ${alias} → ${m.backend} (backend disabled)`); continue; }
     if (!has("verify")) { console.log(`${c.dim("·")} model ${alias} → ${m.backend}/${m.id} ${c.dim("(use --verify to test)")}`); continue; }
-    const be = backendFor(m.backend, cfg.backends[m.backend]?.command);
+    const be = backends.get(m.backend)!;
     const ac = new AbortController(); let text = "", err = "";
     const t = setTimeout(() => ac.abort(), 90_000);
     for await (const ev of be.run({ messages: [], prompt: "Reply with the single word: ok", model: m.id, workdir: os.tmpdir(), mode: "readonly", timeoutMs: 90_000, env: {} }, ac.signal)) {

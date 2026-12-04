@@ -17,6 +17,7 @@ logging: { retentionDays: 30, redactPrompts: false, redactResponses: false }
 
 backends:
   fake:        { enabled: true,  maxConcurrency: 4, latencyMs: 20 }
+  # Omit extraArgs to use Claude's safe mode when available. Set extraArgs: [] to load normal customizations.
   claude-code: { enabled: false, maxConcurrency: 3, command: claude }
   codex:       { enabled: false, maxConcurrency: 3, command: codex }
 

@@ -7,8 +7,8 @@ export const BackendConfigSchema = z.object({
   enabled: z.boolean().default(true),
   maxConcurrency: z.number().int().min(1).max(64).default(3),
   command: z.string().optional(),
-  /** Extra CLI flags appended to every invocation (e.g. to trim loaded user settings). Applied at startup. */
-  extraArgs: z.array(z.string()).default([]),
+  /** Extra CLI flags. Omit to use the adapter's defaults, or set [] to use none. Applied at startup. */
+  extraArgs: z.array(z.string()).optional(),
   queueTimeoutMs: z.number().int().min(0).default(30_000),
   /** fake backend only */
   latencyMs: z.number().int().min(0).optional(),

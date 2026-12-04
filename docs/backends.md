@@ -14,6 +14,7 @@ Recorded from `--help` and real runs on this machine (claude 2.1.336, codex-cli 
 | Model | `--model <id-or-alias>` |
 | Read-only (default) | `--permission-mode plan --disallowedTools Edit,Write,NotebookEdit,Bash` |
 | Edit mode | `--permission-mode acceptEdits` |
+| Default startup mode | `--safe-mode` when advertised by `claude --help` and `extraArgs` is omitted |
 | No session on disk | `--no-session-persistence` (omitted for session opt-in) |
 | Resume | `--resume <backend-session-id>` |
 | Prompt | stdin |
@@ -40,7 +41,8 @@ Events: `thread.started`, `turn.started`, `item.completed` (`agent_message`, plu
 
 ## Things worth knowing
 
-- **Your own CLI setup is loaded.** Spawned `claude` sessions run your SessionStart hooks and `CLAUDE.md`; on this machine a one-word prompt used ~50k prompt tokens (~$0.20). Trim it with `extraArgs`, e.g. `extraArgs: ["--disable-slash-commands"]` (see `claude --help` for `--setting-sources`, `--bare`). `codex` accepts `--ignore-user-config`. `extraArgs` apply at startup (restart to change).
+- **Claude startup customizations.** The router checks `claude --help` once on the first Claude request. When `extraArgs` is omitted, supported releases get `--safe-mode` and older releases use normal Claude startup. Safe mode skips automatic `CLAUDE.md` loading, user and project hooks, and custom skills, plugins, and MCP servers. Normal login, the router's permission flags, and Claude's managed policy and managed hooks still apply. [Claude Code safe mode](https://code.claude.com/docs/en/debug-your-config#test-against-a-clean-configuration)
+- **Customizing startup.** Set `backends.claude-code.extraArgs: []` to load your usual Claude customizations, including any local hooks you rely on. A nonempty list supplies the exact extra flags. Restart the router after a change. For Codex, `extraArgs: ["--ignore-user-config"]` is an explicit opt-in.
 - Codex prints MCP/approval warnings to stderr; they are captured to logs, not returned to clients.
 - `--model haiku` is passed through as-is; which model actually answers is decided by the CLI. Use **Verify** in the dashboard or `router doctor --verify` to confirm an id works.
 - Chat Completions ignores client tool definitions (`X-Router-Warning`); Responses rejects them. The CLIs use their own tools, summarised in `x_router.tool_activity`.

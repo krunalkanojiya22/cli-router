@@ -185,6 +185,28 @@ describe("execution", () => {
 
 describe("real process handling (stand-in claude CLI)", () => {
   const cli = path.join(import.meta.dirname, "fixtures/fake-claude.mjs");
+  it.each([
+    { name: "advertised default", legacy: false, extraArgs: undefined, expected: ["--safe-mode"] },
+    { name: "older CLI default", legacy: true, extraArgs: undefined, expected: [] },
+    { name: "explicit opt-out", legacy: false, extraArgs: [], expected: [] },
+    { name: "explicit override", legacy: false, extraArgs: ["--disable-slash-commands"], expected: ["--disable-slash-commands"] },
+  ])("uses the $name through the gateway", async ({ legacy, extraArgs, expected }) => {
+    const t = await boot((c) => {
+      let command = cli;
+      if (legacy) {
+        command = path.join(c.workdir.default, "legacy-claude.mjs");
+        const source = fs.readFileSync(cli, "utf8").replace("--safe-mode  Start without customizations", "--old-option");
+        fs.writeFileSync(command, source, { mode: 0o700 });
+      }
+      c.backends["claude-code"] = { enabled: true, command, extraArgs };
+      c.models.a.backend = "claude-code";
+    });
+    expect((await t.post(msg("ping"))).status).toBe(200);
+    const argv = JSON.parse(fs.readFileSync(path.join(t.work, "child-args.json"), "utf8")) as string[];
+    const guarded = ["--permission-mode", "plan", "--disallowedTools", "Edit,Write,NotebookEdit,Bash", "--no-session-persistence"];
+    expect(argv.slice(argv.indexOf("--permission-mode"))).toEqual([...guarded, ...expected]);
+    expect(argv).not.toContain("--bare");
+  });
   const mk = async () => {
     const be = new Map<string, Backend>([["claude-code", new ClaudeCodeBackend(cli)]]);
     return boot((c) => { c.backends["claude-code"] = { enabled: true, maxConcurrency: 2, queueTimeoutMs: 0 }; c.models.a.backend = "claude-code"; c.profiles.p.default.fallbacks = []; }, be);

@@ -42,13 +42,13 @@ Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a 
 - The sample `router.yaml` runs on the fake backend (demo mode). Desktop first-run copies it and sets the workdir to `<userData>/workspace`.
 
 ## Known gaps / next work (priority order)
-1. Spawned `claude` loads the user's hooks/CLAUDE.md (~50k tokens per call). Consider a sensible default `extraArgs` after checking `claude --help`.
-2. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
-3. Changes to `backends.*.command` / `extraArgs` apply only after restart.
-4. Dashboard bundle: main chunk ~720 kB; split vendor chunks.
+1. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
+2. Changes to `backends.*.command` / `extraArgs` apply only after restart.
+3. Dashboard bundle: main chunk ~720 kB; split vendor chunks.
 
 ## Gotchas learned
 - `claude --model haiku` output reported a different model in the stream; verify ids with the dashboard's Verify button or `router doctor --verify`.
+- When `extraArgs` is omitted, the Claude adapter uses `--safe-mode` on releases that advertise it in `--help`. Set `extraArgs: []` to load the user's usual Claude customizations.
 - Admin SSE uses `fetch` streaming (EventSource can't send the Authorization header).
 - macOS GUI apps don't inherit the shell PATH; `main.ts` prepends Homebrew and `~/.local/bin`.
 - A PreToolUse hook in the author's Claude Code environment asks for facts/rollback notes before destructive shell commands and file creation; it does not apply to Codex.
