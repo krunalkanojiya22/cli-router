@@ -4,14 +4,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+const launchDesktop = (profile: string, ...args: string[]) => electron.launch({
+  executablePath: path.resolve("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"),
+  args: [path.resolve("apps/desktop"), `--user-data-dir=${profile}`, ...args],
+  env: { ...process.env, ROUTER_LOG: "silent" },
+});
+
 // Full desktop flow on the fake backend: onboarding → create key → playground run → decision in history.
 test("onboarding → key → playground run → decision appears in history", async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ar-e2e-"));
-  const app = await electron.launch({
-    executablePath: path.resolve("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"),
-    args: [path.resolve("apps/desktop"), `--user-data-dir=${profile}`],
-    env: { ...process.env, ROUTER_LOG: "silent" },
-  });
+  const app = await launchDesktop(profile);
   const page = await app.firstWindow();
   const titleBarHeight = await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0]!;
@@ -97,6 +99,71 @@ test("onboarding → key → playground run → decision appears in history", as
   expect(windowVisibleAfterClose).toBe(false);
   expect((await fetch("http://127.0.0.1:8787/healthz")).ok).toBe(true);
   await app.close();
+});
+
+test("choose discovered and custom model IDs during onboarding", async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ar-model-picker-"));
+  const app = await launchDesktop(profile);
+  try {
+    const page = await app.firstWindow();
+    await page.route("**/admin/api/detect", (route) => route.fulfill({
+      json: { "claude-code": { ok: true }, codex: { ok: true } },
+    }));
+    await page.route("**/admin/api/backends/claude-code/models", (route) => route.fulfill({
+      json: { models: [{ id: "fixture-claude", label: "Fixture Claude" }] },
+    }));
+    await page.route("**/admin/api/backends/codex/models", (route) => route.fulfill({
+      json: { models: [{ id: "fixture-codex", label: "Fixture Codex" }] },
+    }));
+    await page.reload();
+    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    const heavy = page.getByRole("combobox", { name: "Heavy reasoner model ID" });
+    await heavy.press("ArrowDown");
+    await page.getByRole("option", { name: /Fixture Claude/ }).click();
+    await expect(heavy).toHaveValue("fixture-claude");
+
+    await page.getByRole("button", { name: /Heavy reasoner/ }).click();
+    await page.getByRole("option", { name: "codex", exact: true }).click();
+    await expect(heavy).toHaveValue("");
+    await heavy.press("ArrowDown");
+    await page.getByRole("option", { name: /Fixture Codex/ }).click();
+    await expect(heavy).toHaveValue("fixture-codex");
+    await page.getByRole("combobox", { name: "Fast coder model ID" }).fill("custom-fast");
+    await page.getByRole("combobox", { name: "Cheap Q&A model ID" }).fill("custom-cheap");
+    await page.getByRole("button", { name: "Save & continue" }).click();
+    await expect(page.getByRole("heading", { name: "Choose a starter profile" })).toBeVisible();
+    const settings = fs.readFileSync(path.join(profile, "router.yaml"), "utf8");
+    expect(settings).toContain("id: fixture-codex");
+    expect(settings).toContain("id: custom-fast");
+    expect(settings).toContain("id: custom-cheap");
+  } finally {
+    await app.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test("background launch serves requests while hidden and quits cleanly", async () => {
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ar-background-"));
+  try {
+    // Leave first-run setup incomplete so the next launch must still offer onboarding.
+    const first = await launchDesktop(profile, "--background");
+    try {
+      const page = await first.firstWindow();
+      await expect(page.getByRole("heading", { name: "Welcome to Agent Router" })).toBeVisible();
+      expect(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(false);
+      expect((await fetch("http://127.0.0.1:8787/healthz")).ok).toBe(true);
+    } finally { await first.close(); }
+    await expect(fetch("http://127.0.0.1:8787/healthz")).rejects.toThrow();
+
+    const second = await launchDesktop(profile, "--background");
+    try {
+      const page = await second.firstWindow();
+      await expect(page.getByRole("heading", { name: "Welcome to Agent Router" })).toBeVisible();
+      expect(await second.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(false);
+      await second.evaluate(({ app }) => { app.emit("activate"); });
+      await expect.poll(() => second.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true);
+    } finally { await second.close(); }
+  } finally { fs.rmSync(profile, { recursive: true, force: true }); }
 });
 
 async function checkVirtualTables(page: Page, sample: Decision) {

@@ -11,7 +11,15 @@ npm install
 npm run dev            # builds the dashboard, starts the desktop app (tray-resident)
 ```
 
-First launch opens the onboarding wizard: detect `claude`/`codex` → enter model ids → starter profile → create an API key → copy a test command. No CLIs installed? Choose **demo mode** (built-in fake backend).
+First launch opens the onboarding wizard. After detecting `claude` and `codex`, choose models reported by each CLI or enter custom IDs. Then select a starter profile and create an API key. No CLIs installed? Choose **demo mode** (built-in fake backend).
+
+On macOS, closing the dashboard leaves the gateway running. Use the Agent Router menu bar icon to reopen the dashboard or choose **Quit Agent Router** to stop the gateway. To start from this checkout with the dashboard hidden, run these commands from the repository root:
+
+```bash
+npm run native:electron && npm run build
+open -gj -a "$PWD/node_modules/electron/dist/Electron.app" --args \
+  "$PWD/apps/desktop" --background "--user-data-dir=$HOME/Library/Application Support/Agent Router"
+```
 
 Other commands:
 

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import crypto from "node:crypto";
+import os from "node:os";
 import YAML from "yaml";
 import { CreateKeySchema, SimulateInputSchema, ChatMessageSchema } from "@agent-router/schema";
 import { z } from "zod";
@@ -94,13 +95,22 @@ export function adminRoutes(d: {
   });
   /** Detect installed CLIs regardless of config (onboarding). */
   app.get("/detect", async (c) => {
-    const { runOnce } = await import("../../runtime/spawn.js");
-    const out: Record<string, { ok: boolean; version?: string; error?: string }> = {};
-    for (const [id, cmd] of [["claude-code", "claude"], ["codex", "codex"]] as const) {
-      const r = await runOnce(cmd, ["--version"]);
-      out[id] = r.ok ? { ok: true, version: r.stdout.split("\n")[0] } : { ok: false, error: r.error };
-    }
-    return c.json(out);
+    const entries = await Promise.all(["claude-code", "codex"].map(async (id) => {
+      const backend = d.backends.get(id);
+      return [id, backend ? await backend.isAvailable() : { ok: false, error: "no adapter" }] as const;
+    }));
+    return c.json(Object.fromEntries(entries));
+  });
+
+  app.get("/backends/:id/models", async (c) => {
+    const backend = d.backends.get(c.req.param("id"));
+    if (!backend?.listModels) return fail(c, 404, "Model discovery is unavailable for this backend.");
+    const { workdir } = d.cfg.config;
+    let cwd = os.tmpdir();
+    try { cwd = resolveWorkdir(undefined, workdir.default, workdir.allowedRoots); }
+    catch (e) { if (!(e instanceof WorkdirError)) throw e; }
+    try { return c.json({ models: await backend.listModels(cwd) }); }
+    catch { return c.json({ error: { message: "The backend could not list models." } }, 502); }
   });
 
   // ---------- config ----------

@@ -1,5 +1,6 @@
 import type { Backend, BackendEvent, BackendRequest, ErrorKind } from "./types.js";
 import { minimalEnv, runOnce, spawnLines } from "../runtime/spawn.js";
+import { discoverModels } from "./modelCatalog.js";
 
 /** Tools denied in readonly mode on top of plan permission mode. */
 const READONLY_DENY = ["Edit", "Write", "NotebookEdit", "Bash"];
@@ -70,6 +71,8 @@ export class ClaudeCodeBackend implements Backend {
     const r = await runOnce(this.command, ["--version"]);
     return r.ok ? { ok: true, version: r.stdout.split("\n")[0] } : { ok: false, error: r.error ?? "not found" };
   }
+
+  listModels(workdir: string) { return discoverModels(this.command, "claude", workdir); }
 
   async *run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent> {
     const extraArgs = await this.resolveExtraArgs();

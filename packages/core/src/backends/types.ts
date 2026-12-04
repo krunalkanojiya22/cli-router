@@ -1,4 +1,4 @@
-import type { ChatMessage, Mode } from "@agent-router/schema";
+import type { BackendModelOption, ChatMessage, Mode } from "@agent-router/schema";
 
 export interface BackendRequest {
   messages: ChatMessage[];
@@ -31,6 +31,7 @@ export interface BackendStatus { ok: boolean; version?: string; error?: string }
 export interface Backend {
   id: string;
   isAvailable(): Promise<BackendStatus>;
+  listModels?(workdir: string): Promise<BackendModelOption[]>;
   run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent>;
   /** Whether image parts can be forwarded. */
   readonly supportsImages: boolean;

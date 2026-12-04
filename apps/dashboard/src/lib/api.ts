@@ -1,4 +1,4 @@
-import type { Decision, KeyInfo, Simulation, CreateKeyInput } from "@agent-router/schema";
+import type { BackendModelOption, Decision, KeyInfo, Simulation, CreateKeyInput } from "@agent-router/schema";
 
 /** In the desktop app the preload script injects the token + base URL; on the web we ask for the token. */
 declare global {
@@ -60,6 +60,7 @@ export const adminApi = {
   backends: () => api<BackendInfo[]>("/backends"),
   checkBackend: (id: string) => api<BackendInfo>(`/backends/${id}/check`, { method: "POST" }),
   detect: () => api<Record<string, { ok: boolean; version?: string; error?: string }>>("/detect"),
+  backendModels: (id: string) => api<{ models: BackendModelOption[] }>(`/backends/${encodeURIComponent(id)}/models`),
   config: () => api<ConfigDoc>("/config"),
   saveConfig: (yaml: string) => api<SaveResult>("/config", { method: "PUT", json: { yaml } }).catch(asSaveResult),
   validateConfig: (yaml: string) => api<SaveResult>("/config/validate", { method: "POST", json: { yaml } }),

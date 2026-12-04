@@ -10,6 +10,7 @@ const userData = app.getPath("userData");
 const configPath = path.join(userData, "router.yaml");
 const tokenPath = path.join(userData, "admin-token.bin");
 const firstRunFlag = path.join(userData, ".onboarded");
+const startHidden = process.argv.includes("--background");
 const resource = (p: string) => (app.isPackaged ? path.join(process.resourcesPath, p) : path.resolve(__dirname, "../../..", p === "dashboard" ? "apps/dashboard/dist" : p));
 
 let gateway: RunningGateway | null = null;
@@ -60,18 +61,18 @@ async function boot() {
     gatewayError = (e as Error).message;
     dialog.showErrorBox("Agent Router could not start the gateway", `${gatewayError}\n\nIf a port is in use, change server.port in:\n${configPath}`);
   }
-  return { token, firstRun };
+  return token;
 }
 
-function createWindow(firstRun: boolean) {
+function createWindow() {
   win = new BrowserWindow({
     width: 1360, height: 900, minWidth: 1000, minHeight: 640, show: false,
     titleBarStyle: "default",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
   });
   const base = process.env.ROUTER_DEV_URL ?? gateway?.adminUrl ?? "about:blank";
-  void win.loadURL(base + (firstRun && !fs.existsSync(firstRunFlag) ? "#/onboarding" : ""));
-  win.once("ready-to-show", () => win?.show());
+  void win.loadURL(base + (!fs.existsSync(firstRunFlag) ? "#/onboarding" : ""));
+  if (!startHidden) win.once("ready-to-show", () => win?.show());
   // Tray-resident: closing the window hides it; the gateway keeps serving.
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win?.hide(); if (process.platform === "darwin") app.dock?.hide(); } });
   // Only our own origin may load in the window. Everything else opens in the system browser.
@@ -92,8 +93,8 @@ function statusLabel() {
 }
 
 function buildTray() {
-  // 16x16 template glyph generated in code so no binary asset is needed.
-  const png = nativeImage.createFromDataURL("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAOUlEQVR4nGNgGAWjYBSMglEwCkbBKBgFo2AUjAJ8gAGLAQMDAwMLSGGAAcMBBqAmEDcA8X8GKgMAQ5oEBxjIgjQAAAAASUVORK5CYII=");
+  // 16×16 template glyph with one node branching to two destinations.
+  const png = nativeImage.createFromDataURL("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAK0lEQVR4nGNgoCH4j4aHoAHIhpANSDYA3dm4MNk20s4AQk4l6JVhYMAQBgCV1lGvPZ7fXQAAAABJRU5ErkJggg==");
   png.setTemplateImage(true);
   tray = new Tray(png);
   tray.setToolTip("Agent Router");
@@ -119,7 +120,7 @@ if (!lock) app.quit();
 else {
   app.on("second-instance", showWindow);
   void app.whenReady().then(async () => {
-    const { token, firstRun } = await boot();
+    const token = await boot();
     ipcMain.on("router:info", (e) => { e.returnValue = { adminToken: token, apiUrl: gateway?.apiUrl ?? "", adminUrl: process.env.ROUTER_DEV_URL ? (gateway?.adminUrl ?? "") : "" }; });
     ipcMain.handle("router:pick-directory", async () => {
       const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"] });
@@ -127,8 +128,9 @@ else {
     });
     ipcMain.handle("router:reveal-config", () => shell.showItemInFolder(configPath));
     ipcMain.handle("router:status", () => ({ running: !!gateway, error: gatewayError, apiUrl: gateway?.apiUrl, configPath }));
-    createWindow(firstRun);
+    createWindow();
     buildTray();
+    if (startHidden && process.platform === "darwin") app.dock?.hide();
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       { role: "appMenu" }, { role: "editMenu" }, { role: "viewMenu" }, { role: "windowMenu" },
     ]));

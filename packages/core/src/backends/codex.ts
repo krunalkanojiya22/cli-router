@@ -1,5 +1,6 @@
 import type { Backend, BackendEvent, BackendRequest, ErrorKind } from "./types.js";
 import { minimalEnv, runOnce, spawnLines } from "../runtime/spawn.js";
+import { discoverModels } from "./modelCatalog.js";
 
 export function buildCodexArgs(req: BackendRequest, extra: string[] = []): string[] {
   const args = ["exec", "--json", "--skip-git-repo-check", "-C", req.workdir, "-m", req.model,
@@ -51,6 +52,8 @@ export class CodexBackend implements Backend {
     const r = await runOnce(this.command, ["--version"]);
     return r.ok ? { ok: true, version: r.stdout.split("\n")[0] } : { ok: false, error: r.error ?? "not found" };
   }
+
+  listModels(workdir: string) { return discoverModels(this.command, "codex", workdir); }
 
   async *run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent> {
     const proc = spawnLines({

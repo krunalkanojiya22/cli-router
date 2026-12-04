@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import OpenAI from "openai";
 import { afterEach, describe, expect, it } from "vitest";
 import { makeGateway, msg } from "./helpers.js";
@@ -14,6 +15,26 @@ describe("admin API", () => {
     expect((await fetch(t.g.adminUrl + "/admin/api/overview")).status).toBe(401);
     expect((await fetch(t.g.adminUrl + "/admin/api/overview", { headers: { authorization: `Bearer ${t.secret}` } })).status).toBe(401);
     expect((await t.admin("/overview")).status).toBe(200);
+  });
+  it("lists available CLI models via the admin API even for disabled backends", async () => {
+    const t = await boot((c) => {
+      const command = path.join(c.workdir.default, "catalog.mjs");
+      fs.copyFileSync(path.join(import.meta.dirname, "fixtures", "fake-model-catalog.mjs"), command);
+      fs.chmodSync(command, 0o700);
+      c.backends["claude-code"].command = command;
+      c.backends.codex.command = command;
+    });
+    for (const [backend, models] of [
+      ["claude-code", [{ id: "fixture-claude", label: "Fixture Claude" }]],
+      ["codex", [{ id: "fixture-codex", label: "Fixture Codex" }, { id: "fixture-codex-2", label: "fixture-codex-2" }]],
+    ] as const) {
+      const url = `/backends/${backend}/models`;
+      expect((await fetch(t.g.adminUrl + "/admin/api" + url)).status).toBe(401);
+      const result = await t.admin(url);
+      expect(result.status).toBe(200);
+      expect(await result.json()).toEqual({ models });
+    }
+    expect((await t.admin("/backends/fake/models")).status).toBe(404);
   });
   it("CORS only for configured origins", async () => {
     const t = await boot();

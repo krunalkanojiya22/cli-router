@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { ModeSchema } from "./routing.js";
 
+export interface BackendModelOption {
+  id: string;
+  label: string;
+}
+
 export const DecisionStatusSchema = z.enum(["queued", "running", "ok", "error", "cancelled", "timeout"]);
 export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
 

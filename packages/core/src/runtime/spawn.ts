@@ -1,12 +1,14 @@
 import { spawn } from "node:child_process";
 import readline from "node:readline";
+import type { Writable } from "node:stream";
 
 export interface SpawnOpts {
   command: string; args: string[]; cwd: string; env: Record<string, string>;
-  stdin?: string; timeoutMs: number; signal: AbortSignal; killGraceMs?: number;
+  stdin?: string; keepStdinOpen?: boolean; timeoutMs: number; signal: AbortSignal; killGraceMs?: number;
 }
 export interface SpawnResult {
   lines: AsyncIterable<string>;
+  input: Writable;
   /** Resolves after the process exits and stdout is drained. */
   done: Promise<{ code: number | null; signal: NodeJS.Signals | null; stderr: string; timedOut: boolean; aborted: boolean; spawnError?: string }>;
   pid: number | undefined;
@@ -42,7 +44,9 @@ export function spawnLines(o: SpawnOpts): SpawnResult {
   child.stderr.on("data", (d: Buffer) => { if (stderr.length < 64_000) stderr += d.toString(); });
   child.stdin.on("error", () => { /* process may exit before reading stdin */ });
   child.on("error", (e) => { spawnError = e.message; });
-  if (o.stdin !== undefined) child.stdin.end(o.stdin); else child.stdin.end();
+  if (o.keepStdinOpen) {
+    if (o.stdin !== undefined) child.stdin.write(o.stdin);
+  } else child.stdin.end(o.stdin);
 
   const done = new Promise<Awaited<SpawnResult["done"]>>((resolve) => {
     child.on("close", (code, signal) => {
@@ -51,7 +55,7 @@ export function spawnLines(o: SpawnOpts): SpawnResult {
     });
   });
   const rl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
-  return { lines: rl, done, pid: child.pid };
+  return { lines: rl, input: child.stdin, done, pid: child.pid };
 }
 
 /** Run `command args` to completion and return stdout (for version checks). */
