@@ -9,6 +9,32 @@ export interface BackendModelOption {
   economy?: boolean;
 }
 
+/** Result of probing one CLI: installed, logged in, and what it offers. */
+export interface BackendHealth {
+  id: string;
+  installed: boolean;
+  version?: string;
+  /** null = the CLI could not say (older release). Treated as ready. */
+  loggedIn: boolean | null;
+  /** Installed and not known to be logged out. Only ready backends receive requests. */
+  ready: boolean;
+  /** Why it is not ready, in one line. */
+  error?: string;
+  /** What the user should do about it. */
+  hint?: string;
+  models: BackendModelOption[];
+  modelsError?: string;
+  checkedAt: number;
+}
+
+export interface MainModelInfo {
+  backend: string;
+  id: string;
+  alias: string;
+  /** "settings" = the user's choice. "auto" = chosen because the saved choice is unset or unavailable. */
+  source: "settings" | "auto";
+}
+
 export const DecisionStatusSchema = z.enum(["queued", "running", "ok", "error", "cancelled", "timeout"]);
 export type DecisionStatus = z.infer<typeof DecisionStatusSchema>;
 
@@ -63,8 +89,6 @@ export const SimulateInputSchema = z.object({
   virtual_model: z.string().optional(),
   messages: z.array(z.object({ role: z.string(), content: z.any() })).min(1),
   mode: ModeSchema.default("readonly"),
-  /** Simulate against an unsaved draft of the full router.yaml instead of the live config. */
-  draft_yaml: z.string().optional(),
 });
 export type SimulateInput = z.infer<typeof SimulateInputSchema>;
 

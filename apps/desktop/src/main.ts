@@ -2,14 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, sh
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import YAML from "yaml";
 import { newAdminToken, startGateway, type RunningGateway } from "@agent-router/core";
 
 // ---- paths -----------------------------------------------------------------
 const userData = app.getPath("userData");
-const configPath = path.join(userData, "router.yaml");
 const tokenPath = path.join(userData, "admin-token.bin");
-const firstRunFlag = path.join(userData, ".onboarded");
 const startHidden = process.argv.includes("--background");
 const freshDevDatabase = !app.isPackaged && process.argv.includes("--fresh-db");
 const resource = (p: string) => (app.isPackaged ? path.join(process.resourcesPath, p) : path.resolve(__dirname, "../../..", p === "dashboard" ? "apps/dashboard/dist" : p));
@@ -38,37 +35,28 @@ function fixPath() {
   process.env.PATH = [...new Set([...extra.filter((p) => fs.existsSync(p)), ...cur])].join(":");
 }
 
+const portFromEnv = (name: string) => { const n = Number(process.env[name]); return Number.isInteger(n) && n > 0 ? n : undefined; };
+
 async function boot() {
   fixPath();
   fs.mkdirSync(userData, { recursive: true });
-  const firstRun = !fs.existsSync(configPath);
-  if (firstRun) {
-    // Start with a workspace folder that is guaranteed to exist. Users add real project folders in Settings.
-    const ws = path.join(userData, "workspace");
-    fs.mkdirSync(ws, { recursive: true });
-    const sample = YAML.parse(fs.readFileSync(resource("router.yaml"), "utf8"));
-    const config = {
-      ...sample,
-      workdir: { default: ws, allowedRoots: [ws] },
-      backends: {
-        "claude-code": { ...sample.backends["claude-code"], enabled: false },
-        codex: { ...sample.backends.codex, enabled: false },
-      },
-      models: {}, virtual_models: {}, profiles: {},
-    };
-    fs.writeFileSync(configPath, YAML.stringify(config), { mode: 0o600 });
-  }
+  // Settings live in the database. The workspace is a folder that is guaranteed to exist; users add real project folders in Settings.
+  const ws = path.join(userData, "workspace");
+  fs.mkdirSync(ws, { recursive: true });
   const token = loadAdminToken();
   try {
     gateway = await startGateway({
-      configPath, dataDir: path.join(userData, "data"), ephemeralDatabase: freshDevDatabase,
-      adminToken: token, dashboardDir: resource("dashboard"),
+      dataDir: path.join(userData, "data"), ephemeralDatabase: freshDevDatabase,
+      adminToken: token, dashboardDir: resource("dashboard"), defaults: { workdir: { default: ws, allowedRoots: [ws] } },
       adminExtraOrigins: process.env.ROUTER_DEV_URL ? [new URL(process.env.ROUTER_DEV_URL).origin] : [],
+      // Development and test overrides: CLI executables and ports. Normal launches use `claude`, `codex` and the saved ports.
+      commands: { claudeCode: process.env.ROUTER_CLAUDE_COMMAND, codex: process.env.ROUTER_CODEX_COMMAND },
+      listen: { port: portFromEnv("ROUTER_PORT"), adminPort: portFromEnv("ROUTER_ADMIN_PORT") },
     });
     gatewayError = null;
   } catch (e) {
     gatewayError = (e as Error).message;
-    dialog.showErrorBox("Agent Router could not start the gateway", `${gatewayError}\n\nIf a port is in use, change server.port in:\n${configPath}`);
+    dialog.showErrorBox("Agent Router could not start the gateway", `${gatewayError}\n\nIf a port is in use, quit the app using it and start Agent Router again.`);
   }
   return token;
 }
@@ -80,14 +68,13 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true },
   });
   const base = process.env.ROUTER_DEV_URL ?? gateway?.adminUrl ?? "about:blank";
-  void win.loadURL(base + (!fs.existsSync(firstRunFlag) ? "#/onboarding" : ""));
+  void win.loadURL(base); // Setup is the home page, so a first run needs no separate onboarding screen.
   if (!startHidden) win.once("ready-to-show", () => win?.show());
   // Tray-resident: closing the window hides it; the gateway keeps serving.
   win.on("close", (e) => { if (!quitting) { e.preventDefault(); win?.hide(); if (process.platform === "darwin") app.dock?.hide(); } });
   // Only our own origin may load in the window. Everything else opens in the system browser.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:\/\//.test(url)) void shell.openExternal(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith(base)) { e.preventDefault(); if (/^https?:\/\//.test(url)) void shell.openExternal(url); } });
-  win.webContents.on("did-navigate-in-page", (_e, url) => { if (url.includes("#/") && !url.includes("onboarding") && !fs.existsSync(firstRunFlag)) fs.writeFileSync(firstRunFlag, "1"); });
 }
 
 function showWindow() {
@@ -113,7 +100,7 @@ function buildTray() {
     { type: "separator" },
     { label: "Open Dashboard", click: showWindow },
     { label: "Copy API base URL", enabled: !!gateway, click: () => { if (gateway) require("electron").clipboard.writeText(`${gateway.apiUrl}/v1`); } },
-    { label: "Reveal router.yaml in Finder", click: () => shell.showItemInFolder(configPath) },
+    { label: "Reveal data folder in Finder", click: () => shell.showItemInFolder(path.join(userData, "data")) },
     { type: "separator" },
     { label: "Launch at login", type: "checkbox", checked: app.getLoginItemSettings().openAtLogin, click: (i) => app.setLoginItemSettings({ openAtLogin: i.checked }) },
     { type: "separator" },
@@ -135,8 +122,8 @@ else {
       const r = await dialog.showOpenDialog(win!, { properties: ["openDirectory", "createDirectory"] });
       return r.canceled ? null : r.filePaths[0] ?? null;
     });
-    ipcMain.handle("router:reveal-config", () => shell.showItemInFolder(configPath));
-    ipcMain.handle("router:status", () => ({ running: !!gateway, error: gatewayError, apiUrl: gateway?.apiUrl, configPath }));
+    ipcMain.handle("router:reveal-data", () => shell.showItemInFolder(path.join(userData, "data")));
+    ipcMain.handle("router:status", () => ({ running: !!gateway, error: gatewayError, apiUrl: gateway?.apiUrl }));
     createWindow();
     buildTray();
     if (startHidden && process.platform === "darwin") app.dock?.hide();

@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { RiAddLine, RiCloseLine, RiFolderOpenLine } from "@remixicon/react";
-import { adminApi, isDesktop, type ConfigIssue } from "@/lib/api";
-import { patchYaml } from "@/lib/configPatch";
+import type { Settings as SettingsData } from "@agent-router/schema";
+import { adminApi, isDesktop } from "@/lib/api";
 import { Button } from "@/components/base/buttons/button";
 import { IconButton } from "@/components/base/buttons/icon-button";
 import { Input } from "@/components/base/input/input";
@@ -10,106 +11,101 @@ import { NumberField } from "@/components/base/number-field/number-field";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { Switch } from "@/components/base/switch/switch";
 import { Tabs, TabList, Tab, TabPanel } from "@/components/base/tabs/tabs";
-import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/base/modal/modal";
 import { toast } from "@/components/base/toast/toast";
 import { Card, ErrorState, LoadingRows, Mono, PageHeader } from "@/components/ui/kit";
-import { DiffView } from "./Rules";
+import { ApiKeys } from "./Keys";
 
-const CodeEditor = lazy(() => import("@/components/ui/CodeEditor"));
-
-interface S { roots: string[]; defaultDir: string; mode: string; timeoutMs: number; cors: string[]; retentionDays: number; redactPrompts: boolean; redactResponses: boolean }
-const fromCfg = (p: any): S => ({
-  roots: p.workdir.allowedRoots, defaultDir: p.workdir.default, mode: p.defaults.mode, timeoutMs: p.defaults.timeoutMs, cors: p.server.cors,
-  retentionDays: p.logging.retentionDays, redactPrompts: p.logging.redactPrompts, redactResponses: p.logging.redactResponses,
-});
+type Form = Pick<SettingsData, "mode" | "timeoutMs" | "workdir" | "logging">;
+const toForm = (s: SettingsData): Form => ({ mode: s.mode, timeoutMs: s.timeoutMs, workdir: s.workdir, logging: s.logging });
 const rootProblem = (p: string) => (!p.trim() ? "Enter a path" : !/^(~|\/)/.test(p.trim()) ? "Use an absolute path (or start with ~/)" : /\.\.(\/|$)/.test(p) ? "Parent-directory segments (..) are not allowed" : null);
-const originProblem = (o: string) => { try { const u = new URL(o); return u.origin === o ? null : "Use just the origin, e.g. http://localhost:5173"; } catch { return "Not a valid URL"; } };
 
-export default function Settings() {
+function General() {
   const qc = useQueryClient();
-  const cfg = useQuery({ queryKey: ["config"], queryFn: adminApi.config });
-  const [s, setS] = useState<S | null>(null);
-  const [newRoot, setNewRoot] = useState(""), [newOrigin, setNewOrigin] = useState("");
-  const [raw, setRaw] = useState(""), [rawIssues, setRawIssues] = useState<ConfigIssue[]>([]);
-  const [review, setReview] = useState<{ before: string; after: string; kind: "form" | "raw" } | null>(null);
-  const [issues, setIssues] = useState<ConfigIssue[]>([]);
+  const settings = useQuery({ queryKey: ["settings"], queryFn: adminApi.settings });
+  const [form, setForm] = useState<Form | null>(null);
+  const [newRoot, setNewRoot] = useState("");
+  useEffect(() => { if (settings.data) setForm(toForm(settings.data.settings)); }, [settings.data]);
+  const dirty = useMemo(() => !!settings.data && !!form && JSON.stringify(form) !== JSON.stringify(toForm(settings.data.settings)), [settings.data, form]);
 
-  useEffect(() => { if (cfg.data) { setS(fromCfg(cfg.data.parsed)); setRaw(cfg.data.raw); setRawIssues([]); setIssues([]); } }, [cfg.data]);
-  const dirty = useMemo(() => !!(cfg.data && s) && JSON.stringify(s) !== JSON.stringify(fromCfg(cfg.data.parsed)), [cfg.data, s]);
-  const rawDirty = !!cfg.data && raw !== cfg.data.raw;
-
-  // Debounced live validation of the raw editor.
-  useEffect(() => {
-    if (!rawDirty) { setRawIssues([]); return; }
-    const t = setTimeout(() => { void adminApi.validateConfig(raw).then((r) => setRawIssues(r.ok ? [] : r.issues)).catch(() => {}); }, 400);
-    return () => clearTimeout(t);
-  }, [raw, rawDirty]);
-
-  if (cfg.isError) return <ErrorState error={cfg.error} onRetry={() => cfg.refetch()} />;
-  if (!cfg.data || !s) return <LoadingRows rows={6} />;
-
-  const formYaml = () => patchYaml(cfg.data!.raw, (doc) => {
-    doc.setIn(["workdir", "allowedRoots"], doc.createNode(s.roots)); doc.setIn(["workdir", "default"], s.defaultDir);
-    doc.setIn(["defaults", "mode"], s.mode); doc.setIn(["defaults", "timeoutMs"], s.timeoutMs);
-    doc.setIn(["server", "cors"], doc.createNode(s.cors));
-    doc.setIn(["logging", "retentionDays"], s.retentionDays); doc.setIn(["logging", "redactPrompts"], s.redactPrompts); doc.setIn(["logging", "redactResponses"], s.redactResponses);
+  const save = useMutation({
+    mutationFn: (f: Form) => adminApi.saveSettings(f),
+    onSuccess: async (doc) => {
+      qc.setQueryData(["settings"], doc);
+      toast.success("Settings saved");
+      // The default workdir must sit inside an allowed root, or every request without X-Workdir is refused.
+      const check = await adminApi.checkWorkdir(doc.settings.workdir.default).catch(() => null);
+      if (check && !check.ok) toast.error("Default workdir is not usable", { description: check.message });
+    },
+    onError: (error) => toast.error("Not saved", { description: (error as Error).message }),
   });
-  const commit = async () => {
-    if (!review) return;
-    const r = await adminApi.saveConfig(review.after);
-    if (r.ok) { toast.success("Saved to router.yaml"); setReview(null); void qc.invalidateQueries({ queryKey: ["config"] }); void qc.invalidateQueries({ queryKey: ["history"] }); }
-    else { setReview(null); if (review.kind === "raw") setRawIssues(r.issues); else setIssues(r.issues); toast.error("Not saved", { description: r.issues[0]?.message }); }
+
+  if (settings.isError) return <ErrorState error={settings.error} onRetry={() => settings.refetch()} />;
+  if (!settings.data || !form) return <LoadingRows rows={6} />;
+
+  const setWorkdir = (patch: Partial<Form["workdir"]>) => setForm({ ...form, workdir: { ...form.workdir, ...patch } });
+  const setLogging = (patch: Partial<Form["logging"]>) => setForm({ ...form, logging: { ...form.logging, ...patch } });
+  const addRoot = (p: string) => {
+    const problem = rootProblem(p);
+    if (problem) return toast.error("Invalid path", { description: problem });
+    if (!form.workdir.allowedRoots.includes(p.trim())) setWorkdir({ allowedRoots: [...form.workdir.allowedRoots, p.trim()] });
+    setNewRoot("");
   };
-  const addRoot = async (p: string) => { const e = rootProblem(p); if (e) return toast.error("Invalid path", { description: e }); if (s.roots.includes(p.trim())) return; setS({ ...s, roots: [...s.roots, p.trim()] }); setNewRoot(""); };
-  const browse = async () => { const p = await window.agentRouter?.pickDirectory?.(); if (p) await addRoot(p); };
+  const browse = async () => { const p = await window.agentRouter?.pickDirectory?.(); if (p) addRoot(p); };
 
   return (
+    <div className="flex flex-col gap-4 pt-4">
+      <Card title="Workdir allowlist" description="Agents may only run inside these folders. Symlinks and .. are resolved before checking.">
+        <div className="flex max-w-2xl flex-col gap-3">
+          {form.workdir.allowedRoots.length === 0 && <p className="text-body-regular text-text-secondary">No roots yet. Every workdir will be rejected.</p>}
+          <ul className="flex flex-col gap-1.5">{form.workdir.allowedRoots.map((r) => (
+            <li key={r} className="flex items-center justify-between gap-2 rounded-xl border border-border-button-default px-3 py-1.5">
+              <Mono>{r}</Mono>
+              <IconButton aria-label={`Remove ${r}`} icon={RiCloseLine} onClick={() => setWorkdir({ allowedRoots: form.workdir.allowedRoots.filter((x) => x !== r) })} />
+            </li>))}</ul>
+          <div className="flex items-end gap-2">
+            <Input label="Add a root" value={newRoot} onChange={setNewRoot} placeholder="~/projects" className="flex-1" isInvalid={!!newRoot && !!rootProblem(newRoot)} errorMessage={rootProblem(newRoot) ?? undefined}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addRoot(newRoot); } }} />
+            <Button variant="secondary" leadingIcon={RiAddLine} onClick={() => addRoot(newRoot)} disabled={!newRoot.trim()}>Add</Button>
+            {isDesktop && <Button variant="secondary" leadingIcon={RiFolderOpenLine} onClick={browse}>Browse…</Button>}
+          </div>
+          <Input label="Default workdir" value={form.workdir.default} onChange={(v) => setWorkdir({ default: v })} hint="Used when a request sends no X-Workdir. Must be inside a root." />
+        </div>
+      </Card>
+      <Card title="Execution defaults">
+        <div className="grid max-w-2xl gap-4 sm:grid-cols-2">
+          <Select label="Default mode" selectedKey={form.mode} onSelectionChange={(k) => setForm({ ...form, mode: k === "edit" ? "edit" : "readonly" })} triggerClassName="w-full" popoverClassName="w-(--trigger-width)">
+            <SelectItem id="readonly" textValue="Read-only">Read-only (safe)</SelectItem><SelectItem id="edit" textValue="Edit">Edit</SelectItem>
+          </Select>
+          <NumberField label="Request timeout (seconds)" minValue={1} value={Math.round(form.timeoutMs / 1000)} onChange={(v) => !Number.isNaN(v) && setForm({ ...form, timeoutMs: Math.max(1, v) * 1000 })} />
+        </div>
+      </Card>
+      <Card title="Logs & privacy">
+        <div className="flex max-w-2xl flex-col gap-4">
+          <NumberField label="Decision log retention (days)" minValue={1} value={form.logging.retentionDays} onChange={(v) => !Number.isNaN(v) && setLogging({ retentionDays: Math.max(1, v) })} />
+          <Switch isSelected={form.logging.redactPrompts} onChange={(v) => setLogging({ redactPrompts: v })}>Redact prompts in stored decisions</Switch>
+          <Switch isSelected={form.logging.redactResponses} onChange={(v) => setLogging({ redactResponses: v })}>Redact responses in stored decisions</Switch>
+        </div>
+      </Card>
+      <div className="flex gap-2">
+        <Button disabled={!dirty || save.isPending} onClick={() => save.mutate(form)}>{save.isPending ? "Saving…" : "Save changes"}</Button>
+        <Button variant="secondary" disabled={!dirty} onClick={() => setForm(toForm(settings.data.settings))}>Discard</Button>
+      </div>
+    </div>
+  );
+}
+
+export default function Settings() {
+  const [params, setParams] = useSearchParams();
+  const tab = params.get("tab") === "keys" ? "keys" : "general";
+  return (
     <>
-      <PageHeader title="Settings" description={`Stored in ${cfg.data.file}`} actions={isDesktop ? <Button variant="secondary" size="small" onClick={() => window.agentRouter?.revealConfig?.()}>Reveal in Finder</Button> : undefined} />
-      <Tabs>
-        <TabList aria-label="Settings sections"><Tab id="general">General</Tab><Tab id="raw">router.yaml</Tab></TabList>
-        <TabPanel id="general" className="flex flex-col gap-4 pt-4">
-          <Card title="Workdir allowlist" description="Agents may only run inside these folders. Symlinks and .. are resolved before checking.">
-            <div className="flex max-w-2xl flex-col gap-3">
-              {s.roots.length === 0 && <p className="text-body-regular text-text-secondary">No roots yet — every workdir will be rejected.</p>}
-              <ul className="flex flex-col gap-1.5">{s.roots.map((r) => (
-                <li key={r} className="flex items-center justify-between gap-2 rounded-xl border border-border-button-default px-3 py-1.5"><Mono>{r}</Mono><IconButton aria-label={`Remove ${r}`} icon={RiCloseLine} onClick={() => setS({ ...s, roots: s.roots.filter((x) => x !== r) })} /></li>))}</ul>
-              <div className="flex items-end gap-2"><Input label="Add a root" value={newRoot} onChange={setNewRoot} placeholder="~/projects" className="flex-1" isInvalid={!!newRoot && !!rootProblem(newRoot)} errorMessage={rootProblem(newRoot) ?? undefined}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addRoot(newRoot); } }} />
-                <Button variant="secondary" leadingIcon={RiAddLine} onClick={() => addRoot(newRoot)} disabled={!newRoot.trim()}>Add</Button>
-                {isDesktop && <Button variant="secondary" leadingIcon={RiFolderOpenLine} onClick={browse}>Browse…</Button>}</div>
-              <Input label="Default workdir" value={s.defaultDir} onChange={(v) => setS({ ...s, defaultDir: v })} hint="Used when a request sends no X-Workdir. Must be inside a root." />
-            </div>
-          </Card>
-          <Card title="Execution defaults"><div className="grid max-w-2xl gap-4 sm:grid-cols-2">
-            <Select label="Default mode" selectedKey={s.mode} onSelectionChange={(k) => setS({ ...s, mode: String(k) })} triggerClassName="w-full" popoverClassName="w-(--trigger-width)"><SelectItem id="readonly" textValue="Read-only">Read-only (safe)</SelectItem><SelectItem id="edit" textValue="Edit">Edit</SelectItem></Select>
-            <NumberField label="Request timeout (seconds)" minValue={1} value={Math.round(s.timeoutMs / 1000)} onChange={(v) => !Number.isNaN(v) && setS({ ...s, timeoutMs: v * 1000 })} />
-          </div></Card>
-          <Card title="CORS origins" description="Browser origins allowed to call the admin API. The desktop app does not need any.">
-            <div className="flex max-w-2xl flex-col gap-3">
-              <ul className="flex flex-col gap-1.5">{s.cors.map((o) => <li key={o} className="flex items-center justify-between rounded-xl border border-border-button-default px-3 py-1.5"><Mono>{o}</Mono><IconButton aria-label={`Remove ${o}`} icon={RiCloseLine} onClick={() => setS({ ...s, cors: s.cors.filter((x) => x !== o) })} /></li>)}</ul>
-              <div className="flex items-end gap-2"><Input label="Add origin" value={newOrigin} onChange={setNewOrigin} placeholder="http://localhost:5173" className="flex-1" isInvalid={!!newOrigin && !!originProblem(newOrigin)} errorMessage={originProblem(newOrigin) ?? undefined} />
-                <Button variant="secondary" disabled={!newOrigin || !!originProblem(newOrigin)} onClick={() => { if (!s.cors.includes(newOrigin)) setS({ ...s, cors: [...s.cors, newOrigin] }); setNewOrigin(""); }}>Add</Button></div>
-            </div>
-          </Card>
-          <Card title="Logs & privacy"><div className="flex max-w-2xl flex-col gap-4">
-            <NumberField label="Decision log retention (days)" minValue={1} value={s.retentionDays} onChange={(v) => !Number.isNaN(v) && setS({ ...s, retentionDays: v })} />
-            <Switch isSelected={s.redactPrompts} onChange={(v) => setS({ ...s, redactPrompts: v })}>Redact prompts in stored decisions</Switch>
-            <Switch isSelected={s.redactResponses} onChange={(v) => setS({ ...s, redactResponses: v })}>Redact responses in stored decisions</Switch>
-          </div></Card>
-          {issues.length > 0 && <div role="alert" className="rounded-2xl border border-border-button-default p-4">{issues.map((i) => <p key={i.path} className="text-body-regular text-text-primary">{i.path}: {i.message}</p>)}</div>}
-          <div className="flex gap-2"><Button disabled={!dirty} onClick={() => setReview({ before: cfg.data!.raw, after: formYaml(), kind: "form" })}>Review & save</Button><Button variant="secondary" disabled={!dirty} onClick={() => setS(fromCfg(cfg.data!.parsed))}>Discard</Button></div>
-        </TabPanel>
-        <TabPanel id="raw" className="flex flex-col gap-3 pt-4">
-          <Suspense fallback={<LoadingRows rows={8} />}><CodeEditor value={raw} onChange={setRaw} /></Suspense>
-          <div aria-live="polite">{rawDirty && (rawIssues.length === 0 ? <p className="text-body-regular text-text-secondary">✓ Valid</p> : <ul role="alert">{rawIssues.map((i, k) => <li key={k} className="text-body-regular text-text-primary">{i.path}: {i.message}</li>)}</ul>)}</div>
-          <div className="flex gap-2"><Button disabled={!rawDirty || rawIssues.length > 0} onClick={() => setReview({ before: cfg.data!.raw, after: raw, kind: "raw" })}>Review & save</Button><Button variant="secondary" disabled={!rawDirty} onClick={() => setRaw(cfg.data!.raw)}>Discard</Button></div>
-        </TabPanel>
+      <PageHeader title="Settings" description="Where agents may run, safety defaults, and API keys. Stored in the app's database."
+        actions={isDesktop ? <Button variant="secondary" size="small" onClick={() => window.agentRouter?.revealData?.()}>Reveal data folder</Button> : undefined} />
+      <Tabs selectedKey={tab} onSelectionChange={(key) => setParams(key === "keys" ? { tab: "keys" } : {}, { replace: true })}>
+        <TabList aria-label="Settings sections"><Tab id="general">General</Tab><Tab id="keys">API keys</Tab></TabList>
+        <TabPanel id="general"><General /></TabPanel>
+        <TabPanel id="keys" className="flex flex-col gap-4 pt-4"><ApiKeys /></TabPanel>
       </Tabs>
-      <Modal isOpen={!!review} onOpenChange={(o) => !o && setReview(null)} size="lg">
-        {() => review && (<><ModalHeader title="Review changes" description="Written to router.yaml and recorded in history (one-click revert)." /><ModalBody><DiffView before={review.before} after={review.after} /></ModalBody>
-          <ModalFooter><Button variant="secondary" onClick={() => setReview(null)}>Back</Button><Button onClick={commit}>Save</Button></ModalFooter></>)}
-      </Modal>
     </>
   );
 }

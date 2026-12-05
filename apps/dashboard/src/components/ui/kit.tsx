@@ -17,6 +17,16 @@ export function PageHeader({ title, description, actions }: { title: string; des
   );
 }
 
+/** Description and actions for a section inside a page (a tab), where the page already has a title. */
+export function SectionBar({ description, actions }: { description?: string; actions?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <p className="min-w-0 text-body-regular text-text-secondary">{description}</p>
+      {actions && <div className="flex items-center gap-2">{actions}</div>}
+    </div>
+  );
+}
+
 export function Card({ title, description, actions, children, className, bodyClassName }: {
   title?: string; description?: string; actions?: ReactNode; children: ReactNode; className?: string; bodyClassName?: string;
 }) {

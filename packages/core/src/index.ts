@@ -1,9 +1,9 @@
 export * from "./gateway.js";
-export * from "./config/load.js";
-export { ConfigManager, ConfigError } from "./config/manager.js";
+export { ConfigManager, modelAlias, expandHome } from "./config/manager.js";
+export { HealthMonitor } from "./backends/health.js";
 export { Store } from "./store/db.js";
 export { Gateway } from "./service.js";
-export { route, evaluateRule, resolveOverride } from "./routing/engine.js";
+export { route, resolveOverride } from "./routing/engine.js";
 export { extractFeatures } from "./routing/features.js";
 export { classify } from "./routing/classifier.js";
 export { flattenMessages } from "./backends/flatten.js";

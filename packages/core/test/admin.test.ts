@@ -1,13 +1,18 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import OpenAI from "openai";
 import { afterEach, describe, expect, it } from "vitest";
+import { ClaudeCodeBackend } from "../src/backends/claudeCode.js";
+import { CodexBackend } from "../src/backends/codex.js";
+import { FakeBackend } from "../src/backends/fake.js";
+import type { Backend } from "../src/backends/types.js";
+import { startGateway } from "../src/index.js";
 import { makeGateway, msg } from "./helpers.js";
 
 let cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { await Promise.all(cleanup.map((f) => f())); cleanup = []; });
 const boot = async (...a: Parameters<typeof makeGateway>) => { const t = await makeGateway(...a); cleanup.push(t.close); return t; };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("admin API", () => {
   it("requires the admin token (separate from API keys)", async () => {
@@ -16,25 +21,38 @@ describe("admin API", () => {
     expect((await fetch(t.g.adminUrl + "/admin/api/overview", { headers: { authorization: `Bearer ${t.secret}` } })).status).toBe(401);
     expect((await t.admin("/overview")).status).toBe(200);
   });
-  it("lists available CLI models via the admin API even for disabled backends", async () => {
-    const t = await boot((c) => {
-      const command = path.join(c.workdir.default, "catalog.mjs");
-      fs.copyFileSync(path.join(import.meta.dirname, "fixtures", "fake-model-catalog.mjs"), command);
-      fs.chmodSync(command, 0o700);
-      c.backends["claude-code"].command = command;
-      c.backends.codex.command = command;
-    });
-    for (const [backend, models] of [
-      ["claude-code", [{ id: "fixture-claude", label: "Fixture Claude" }]],
-      ["codex", [{ id: "fixture-codex", label: "Fixture Codex", recommended: true }, { id: "fixture-codex-2", label: "fixture-codex-2", description: "Fast and affordable for easier tasks.", economy: true }]],
-    ] as const) {
-      const url = `/backends/${backend}/models`;
-      expect((await fetch(t.g.adminUrl + "/admin/api" + url)).status).toBe(401);
-      const result = await t.admin(url);
-      expect(result.status).toBe(200);
-      expect(await result.json()).toEqual({ models });
-    }
-    expect((await t.admin("/backends/fake/models")).status).toBe(404);
+  it("reports whether each CLI is installed and logged in, with fix hints and discovered models", async () => {
+    const cli = path.join(import.meta.dirname, "fixtures", "fake-claude.mjs");
+    const t = await boot({ backends: new Map<string, Backend>([["claude-code", new ClaudeCodeBackend(cli)], ["codex", new CodexBackend("/nonexistent/codex")]]) });
+    expect((await fetch(t.g.adminUrl + "/admin/api/health")).status).toBe(401);
+    const h: any = await (await t.admin("/health")).json();
+    expect(h.ready).toBe(true);
+    expect(h.main).toMatchObject({ backend: "claude-code", id: "fixture-claude", source: "auto" });
+    const claude = h.backends.find((b: any) => b.id === "claude-code"), codex = h.backends.find((b: any) => b.id === "codex");
+    expect(claude).toMatchObject({ installed: true, loggedIn: true, ready: true, version: "9.9.9 (fake claude)", models: [{ id: "fixture-claude", label: "Fixture Claude" }] });
+    expect(codex).toMatchObject({ installed: false, ready: false, models: [] });
+    expect(codex.hint).toContain("npm install -g @openai/codex");
+
+    process.env.CLAUDE_FAKE_LOGGED_OUT = "1";
+    try {
+      const out: any = await (await t.admin("/health/refresh", { method: "POST" })).json();
+      expect(out.ready).toBe(false);
+      expect(out.backends.find((b: any) => b.id === "claude-code")).toMatchObject({ installed: true, loggedIn: false, ready: false, hint: "Run `claude auth login` in a terminal." });
+    } finally { delete process.env.CLAUDE_FAKE_LOGGED_OUT; }
+    expect(((await (await t.post(msg("x"))).json()) as any).error.code).toBe("no_backend_ready");
+    expect((await t.admin("/health/refresh", { method: "POST" })).status).toBe(200);
+    expect(((await (await t.admin("/health")).json()) as any).ready).toBe(true);
+  });
+  it("discovers Codex models through its app server", async () => {
+    const catalog = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "catalog-")), "codex");
+    fs.copyFileSync(path.join(import.meta.dirname, "fixtures", "fake-model-catalog.mjs"), catalog);
+    fs.chmodSync(catalog, 0o700);
+    const t = await boot({ backends: new Map<string, Backend>([["codex", new CodexBackend(catalog)]]) });
+    const h: any = await (await t.admin("/health")).json();
+    expect(h.backends[0].models).toEqual([
+      { id: "fixture-codex", label: "Fixture Codex", recommended: true },
+      { id: "fixture-codex-2", label: "fixture-codex-2", description: "Fast and affordable for easier tasks.", economy: true },
+    ]);
   });
   it("CORS only for configured origins", async () => {
     const t = await boot();
@@ -43,11 +61,11 @@ describe("admin API", () => {
     const bad = await fetch(t.g.adminUrl + "/admin/api/overview", { method: "OPTIONS", headers: { origin: "http://evil.example", "access-control-request-method": "GET" } });
     expect(bad.headers.get("access-control-allow-origin")).toBeNull();
   });
-  it("simulate returns evaluations and route without running a backend", async () => {
-    const t = await boot((c) => { c.profiles.p.rules = [{ name: "qa", when: { type: ["review"] }, route: "b" }]; });
+  it("simulate returns the route without running a backend", async () => {
+    const t = await boot();
     const r: any = await (await t.admin("/routing/simulate", { method: "POST", body: JSON.stringify({ virtual_model: "auto", messages: [{ role: "user", content: "hello" }] }) })).json();
-    expect(r.evaluations[0]).toMatchObject({ name: "qa", matched: false });
-    expect(r.route.model).toBe("a");
+    expect(r.route.model).toBe("fake:model-a");
+    expect(r.route.reason).toContain("main model");
     expect(t.g.store.listDecisions().items).toHaveLength(0);
   });
   it("keys: secret shown once, revoke blocks use", async () => {
@@ -95,34 +113,47 @@ describe("admin API", () => {
     expect((await page(String(decision.createdAt))).items.map(({ id }) => id)).toEqual(["dec_older"]);
   });
   it("decision redaction toggle hides prompt/response", async () => {
-    const t = await boot((c) => { c.logging = { redactPrompts: true, redactResponses: true }; });
+    const t = await boot({ settings: { logging: { redactPrompts: true, redactResponses: true } } });
     await t.post(msg("secret stuff"));
     const d = t.g.store.getDecision(t.g.store.listDecisions().items[0]!.id)!;
     expect(JSON.stringify(d.details)).not.toContain("secret stuff");
   });
-  it("config: validate, save writes file + history, revert", async () => {
+  it("settings: validate, save, and the main model takes effect immediately", async () => {
     const t = await boot();
-    const cur: any = await (await t.admin("/config")).json();
-    const bad = await t.admin("/config/validate", { method: "POST", body: JSON.stringify({ yaml: cur.raw.replace("route: a", "route: ghost") }) });
-    const bj: any = await bad.json();
-    expect(bj.ok).toBe(false); expect(bj.issues[0].path).toBe("profiles.p.default.route");
-    expect((await t.admin("/config", { method: "PUT", body: JSON.stringify({ yaml: cur.raw.replace("route: a", "route: ghost") }) })).status).toBe(400);
-    const edited = cur.raw.replace("route: a", "route: b");
-    expect((await t.admin("/config", { method: "PUT", body: JSON.stringify({ yaml: edited }) })).status).toBe(200);
-    expect(fs.readFileSync(t.cfgPath, "utf8")).toBe(edited);
+    const cur: any = await (await t.admin("/settings")).json();
+    expect(cur.main).toMatchObject({ id: "model-a", source: "auto" });
+    expect(cur.settings.mainModel).toBeNull();
+    const put = (body: unknown) => t.admin("/settings", { method: "PUT", body: JSON.stringify(body) });
+    expect((await put({ mode: "bogus" })).status).toBe(400);
+    expect((await put({ unknownField: 1 })).status).toBe(400);
+    const saved: any = await (await put({ mainModel: { backend: "fake", id: "model-b" } })).json();
+    expect(saved.main).toMatchObject({ id: "model-b", source: "settings" });
     expect(((await (await t.post(msg("x"))).json()) as any).x_router.model).toBe("model-b");
-    const hist: any[] = await (await t.admin("/config/history")).json() as any[];
-    expect(hist[0].diff).toContain("-");
-    expect((await t.admin(`/config/history/${hist[0].id}/revert`, { method: "POST" })).status).toBe(200);
-    expect(((await (await t.post(msg("x"))).json()) as any).x_router.model).toBe("model-a");
+    expect(t.g.store.getSetting<any>("settings").mainModel).toEqual({ backend: "fake", id: "model-b" });
+    // Partial nested updates keep sibling fields.
+    const nested: any = await (await put({ logging: { redactPrompts: true } })).json();
+    expect(nested.settings.logging).toMatchObject({ redactPrompts: true, retentionDays: 30 });
   });
-  it("model CRUD edits yaml and validates references", async () => {
-    const t = await boot();
-    expect((await t.admin("/models/c", { method: "PUT", body: JSON.stringify({ backend: "fake", id: "model-c" }) })).status).toBe(200);
-    expect(fs.readFileSync(t.cfgPath, "utf8")).toContain("model-c");
-    const del = await t.admin("/models/a", { method: "DELETE" });
-    expect(del.status).toBe(400); // still referenced by profile p
-    expect(((await del.json()) as any).issues[0].message).toContain("not defined");
+  it("a chosen main model that is not in the CLI's catalog still works (custom id)", async () => {
+    const t = await boot({ settings: { mainModel: { backend: "fake", id: "custom-model" } } });
+    expect(((await (await t.post(msg("x"))).json()) as any).x_router.model).toBe("custom-model");
+  });
+  it("falls back to an automatic main model when the chosen backend is not ready", async () => {
+    const backends = new Map<string, Backend>([["fake", new FakeBackend({ loggedIn: false })], ["codex", Object.assign(new FakeBackend({ models: ["m1"] }), { id: "codex" })]]);
+    const t = await boot({ backends, settings: { mainModel: { backend: "fake", id: "model-a" } } });
+    expect(t.g.cfg.main).toMatchObject({ backend: "codex", id: "m1", source: "auto" });
+    expect(((await (await t.post(msg("x"))).json()) as any).x_router.backend).toBe("codex");
+  });
+  it("settings survive a restart", async () => {
+    const t = await boot({ settings: { mainModel: { backend: "fake", id: "model-b" }, mode: "readonly" } });
+    const store = t.g.store.db.name;
+    await t.g.stop();
+    const again = await startGateway({
+      dataDir: path.dirname(store), adminToken: "x", listen: { host: "127.0.0.1", port: 0, adminPort: 0 }, healthIntervalMs: 0,
+      backends: new Map<string, Backend>([["fake", new FakeBackend()]]), defaults: { workdir: { default: t.work, allowedRoots: [t.work] } },
+    });
+    cleanup.push(() => again.stop());
+    expect(again.cfg.main).toMatchObject({ id: "model-b", source: "settings" });
   });
   it("playground streams routed → text → done", async () => {
     const t = await boot();
@@ -143,21 +174,6 @@ describe("admin API", () => {
     for (const k of ["queued", "routed", "started", "streaming", "finished"]) expect(seen).toContain(`event: ${k}`);
     const o: any = await (await t.admin("/overview")).json();
     expect(o.requests24h).toBe(1); expect(o.byBackend.fake).toBe(1); expect(o.successRate).toBe(1);
-  });
-});
-
-describe("hot reload", () => {
-  it("applies valid edits and keeps the old config on invalid ones", async () => {
-    const t = await boot();
-    t.g.cfg.watch();
-    const orig = fs.readFileSync(t.cfgPath, "utf8");
-    fs.writeFileSync(t.cfgPath, orig.replace("route: a", "route: b"));
-    for (let i = 0; i < 30 && t.g.cfg.config.profiles.p!.default.route !== "b"; i++) await sleep(100);
-    expect(t.g.cfg.config.profiles.p!.default.route).toBe("b");
-    fs.writeFileSync(t.cfgPath, orig.replace("route: a", "route: nope"));
-    for (let i = 0; i < 20 && !t.g.cfg.lastError; i++) await sleep(100);
-    expect(t.g.cfg.lastError?.[0]?.path).toBe("profiles.p.default.route");
-    expect(t.g.cfg.config.profiles.p!.default.route).toBe("b");
   });
 });
 

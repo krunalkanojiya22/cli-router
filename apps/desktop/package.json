@@ -17,8 +17,7 @@
   },
   "dependencies": {
     "@agent-router/core": "*",
-    "@agent-router/schema": "*",
-    "yaml": "^2.6.1"
+    "@agent-router/schema": "*"
   },
   "devDependencies": {
     "electron": "^33.2.1",
@@ -39,10 +38,6 @@
       {
         "from": "../dashboard/dist",
         "to": "dashboard"
-      },
-      {
-        "from": "../../router.yaml",
-        "to": "router.yaml"
       }
     ],
     "npmRebuild": true,

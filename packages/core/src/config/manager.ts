@@ -1,90 +1,115 @@
-import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { createPatch } from "diff";
-import type { ConfigIssue, RouterConfig } from "@agent-router/schema";
-import { loadConfigFile, parseConfig } from "./load.js";
+import {
+  SettingsPatchSchema, SettingsSchema,
+  type BackendHealth, type MainModelInfo, type ModelConfig, type RouterConfig, type Settings, type SettingsPatch,
+} from "@agent-router/schema";
+import type { HealthMonitor } from "../backends/health.js";
 import type { Store } from "../store/db.js";
 
 export type ConfigListener = (cfg: RouterConfig) => void;
 
-/** Owns the live config: hot reload with atomic swap, write-back, history. */
-export class ConfigManager {
-  private current: RouterConfig;
-  private raw: string;
-  lastError: ConfigIssue[] | null = null;
-  private listeners = new Set<ConfigListener>();
-  private watcher?: fs.FSWatcher;
-  private debounce?: NodeJS.Timeout;
-  private selfWriteUntil = 0;
+const SETTINGS_KEY = "settings";
+/** Which CLI supplies the automatic main model when the user has not chosen one. */
+const BACKEND_PREFERENCE = ["claude-code", "codex"];
+const DEFAULT_LIMITS = { maxConcurrency: 3, queueTimeoutMs: 30_000 };
 
-  constructor(readonly file: string, private store: Store) {
-    const r = loadConfigFile(file);
-    if (!r.ok) throw new ConfigError(r.issues);
-    this.current = r.config;
-    this.raw = r.raw;
+export interface Limits { maxConcurrency: number; queueTimeoutMs: number; bodyLimitBytes?: number }
+
+export const modelAlias = (backend: string, id: string) => `${backend}:${id}`;
+
+export function expandHome(p: string): string {
+  if (p === "~") return os.homedir();
+  if (p.startsWith("~/")) return path.join(os.homedir(), p.slice(2));
+  return p;
+}
+
+/**
+ * Owns the live configuration. There is no config file: user choices are `Settings` rows in SQLite, and the
+ * model list comes from CLI discovery. Both are folded into a `RouterConfig` that the rest of the gateway reads.
+ */
+export class ConfigManager {
+  private settingsValue: Settings;
+  private current!: RouterConfig;
+  private mainValue: MainModelInfo | null = null;
+  private listeners = new Set<ConfigListener>();
+
+  constructor(
+    private store: Store, private health: HealthMonitor, defaults: Partial<Settings> & Pick<Settings, "workdir">,
+    private limits: Limits = DEFAULT_LIMITS,
+  ) {
+    this.settingsValue = this.normalize(SettingsSchema.parse({ ...defaults, ...store.getSetting<Partial<Settings>>(SETTINGS_KEY) }));
+    this.rebuild(false);
+    health.onChange(() => this.rebuild());
   }
 
   get config(): RouterConfig { return this.current; }
-  get rawYaml(): string { return this.raw; }
+  get settings(): Settings { return this.settingsValue; }
+  /** The model that delegates requests, or null when no CLI is ready. */
+  get main(): MainModelInfo | null { return this.mainValue; }
+  /** True when at least one CLI is installed, logged in, and has a model to run. */
+  get ready(): boolean { return this.mainValue !== null; }
+  get backendHealth(): BackendHealth[] { return this.health.snapshot; }
   onChange(fn: ConfigListener) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
 
-  watch() {
-    if (this.watcher) return;
-    // Watch the directory: editors often replace the file (rename) which breaks a file-level watch.
-    const dir = path.dirname(this.file), base = path.basename(this.file);
-    this.watcher = fs.watch(dir, (_e, name) => {
-      if (name !== base) return;
-      clearTimeout(this.debounce);
-      this.debounce = setTimeout(() => this.reloadFromDisk("file-edit"), 150);
+  /** Validate, persist, and apply a partial settings update. Throws a ZodError on invalid input. */
+  updateSettings(input: unknown): Settings {
+    const patch: SettingsPatch = SettingsPatchSchema.parse(input);
+    const s = this.settingsValue;
+    const next = SettingsSchema.parse({
+      ...s, ...patch,
+      workdir: { ...s.workdir, ...patch.workdir },
+      logging: { ...s.logging, ...patch.logging },
     });
-  }
-  close() { this.watcher?.close(); clearTimeout(this.debounce); this.watcher = undefined; }
-
-  reloadFromDisk(source = "reload"): { ok: boolean; issues?: ConfigIssue[] } {
-    if (Date.now() < this.selfWriteUntil) return { ok: true };
-    let raw: string;
-    try { raw = fs.readFileSync(this.file, "utf8"); } catch { return { ok: false, issues: [{ file: this.file, path: "(file)", message: "cannot read" }] }; }
-    if (raw === this.raw) return { ok: true };
-    const r = parseConfig(raw, this.file);
-    if (!r.ok) { this.lastError = r.issues; return { ok: false, issues: r.issues }; } // keep old config
-    this.history(source, this.raw, raw);
-    this.swap(r.config, raw);
-    return { ok: true };
+    this.settingsValue = this.normalize(next);
+    this.store.setSetting(SETTINGS_KEY, this.settingsValue);
+    this.rebuild();
+    return this.settingsValue;
   }
 
-  validate(yamlText: string) { return parseConfig(yamlText, this.file); }
+  close() { this.listeners.clear(); }
 
-  /** Validate then atomically write (tmp + rename) and swap. */
-  save(yamlText: string, source = "dashboard"): { ok: true } | { ok: false; issues: ConfigIssue[] } {
-    const r = parseConfig(yamlText, this.file);
-    if (!r.ok) return { ok: false, issues: r.issues };
-    if (yamlText !== this.raw) this.history(source, this.raw, yamlText);
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, yamlText, { mode: 0o600 });
-    this.selfWriteUntil = Date.now() + 400;
-    fs.renameSync(tmp, this.file);
-    this.swap(r.config, yamlText);
-    return { ok: true };
+  private normalize(s: Settings): Settings {
+    return { ...s, workdir: { default: expandHome(s.workdir.default), allowedRoots: s.workdir.allowedRoots.map(expandHome) } };
   }
 
-  revert(historyId: number) {
-    const h = this.store.getHistory(historyId);
-    if (!h) return { ok: false as const, issues: [{ path: "(history)", message: `no history entry ${historyId}` }] };
-    return this.save(h.yaml, `revert:${historyId}`);
-  }
+  private rebuild(notify = true) {
+    const s = this.settingsValue;
+    const health = this.health.snapshot;
+    const ready = health.filter((h) => h.ready);
+    const models: Record<string, ModelConfig> = {};
+    for (const h of ready) {
+      for (const m of h.models) models[modelAlias(h.id, m.id)] = { backend: h.id, id: m.id, notes: m.description ?? (m.label !== m.id ? m.label : undefined) };
+    }
 
-  private history(source: string, before: string, after: string) {
-    // Snapshot of the *previous* config is what revert restores, so store `before` as yaml.
-    this.store.addHistory(source, before, createPatch(path.basename(this.file), before, after, "before", "after"));
-  }
-  private swap(cfg: RouterConfig, raw: string) {
-    this.current = cfg; this.raw = raw; this.lastError = null;
-    for (const l of this.listeners) { try { l(cfg); } catch { /* listener errors must not break reload */ } }
-  }
-}
+    let main: MainModelInfo | null = null;
+    const want = s.mainModel;
+    if (want && ready.some((h) => h.id === want.backend)) {
+      // A model the user chose stays usable even if discovery did not list it (for example a custom id).
+      const alias = modelAlias(want.backend, want.id);
+      models[alias] ??= { backend: want.backend, id: want.id };
+      main = { backend: want.backend, id: want.id, alias, source: "settings" };
+    }
+    if (!main) {
+      const order = [...BACKEND_PREFERENCE, ...ready.map((h) => h.id).filter((id) => !BACKEND_PREFERENCE.includes(id))];
+      for (const id of order) {
+        const h = ready.find((r) => r.id === id);
+        const pick = h?.models.find((m) => m.recommended) ?? h?.models[0];
+        if (h && pick) { main = { backend: h.id, id: pick.id, alias: modelAlias(h.id, pick.id), source: "auto" }; break; }
+      }
+    }
+    this.mainValue = main;
 
-export class ConfigError extends Error {
-  constructor(readonly issues: ConfigIssue[]) {
-    super("Invalid config:\n" + issues.map((i) => `  ${i.file ?? ""} ${i.path}: ${i.message}`).join("\n"));
+    this.current = {
+      server: { ...s.server, cors: [], bodyLimitBytes: this.limits.bodyLimitBytes ?? 2_000_000, globalMaxConcurrency: 8 },
+      workdir: s.workdir,
+      defaults: { mode: s.mode, timeoutMs: s.timeoutMs },
+      logging: s.logging,
+      backends: Object.fromEntries(health.map((h) => [h.id, { enabled: h.ready, maxConcurrency: this.limits.maxConcurrency, queueTimeoutMs: this.limits.queueTimeoutMs }])),
+      models,
+      virtual_models: { auto: { profile: "auto" } },
+      profiles: { auto: { default: { route: main?.alias ?? "", fallbacks: Object.keys(models).filter((a) => a !== main?.alias) } } },
+    };
+    if (notify) for (const l of this.listeners) { try { l(this.current); } catch { /* listener errors must not break updates */ } }
   }
 }

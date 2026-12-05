@@ -2,14 +2,27 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { classify, extractFeatures, flattenMessages, parseConfig, resolveWorkdir, WorkdirError, route, parseClaudeLine, parseCodexLine, buildClaudeArgs, buildCodexArgs } from "../src/index.js";
-import { evaluateRule } from "../src/routing/engine.js";
+import { classify, extractFeatures, flattenMessages, resolveWorkdir, WorkdirError, route, parseClaudeLine, parseCodexLine, buildClaudeArgs, buildCodexArgs } from "../src/index.js";
+import { SettingsPatchSchema, SettingsSchema, type RouterConfig } from "@agent-router/schema";
 import { Pool, QueueTimeoutError } from "../src/runtime/pool.js";
-import YAML from "yaml";
-import { baseConfig } from "./helpers.js";
 
 const user = (t: string) => [{ role: "user" as const, content: t }];
-const cfgOf = (patch?: (c: any) => void) => { const r = parseConfig(YAML.stringify(baseConfig("/tmp", patch))); if (!r.ok) throw new Error(JSON.stringify(r.issues)); return r.config; };
+const backend = { enabled: true, maxConcurrency: 3, queueTimeoutMs: 30_000 };
+/** Two Claude Code models and one Codex model, with `claude-code:m1` as the main model. */
+const cfgOf = (): RouterConfig => ({
+  server: { host: "127.0.0.1", port: 0, adminPort: 0, cors: [], bodyLimitBytes: 1_000_000, globalMaxConcurrency: 8 },
+  workdir: { default: "/tmp", allowedRoots: ["/tmp"] },
+  defaults: { mode: "readonly", timeoutMs: 5000 },
+  logging: { retentionDays: 30, redactPrompts: false, redactResponses: false },
+  backends: { "claude-code": backend, codex: backend },
+  models: {
+    "claude-code:m1": { backend: "claude-code", id: "m1", notes: "strongest" },
+    "claude-code:m2": { backend: "claude-code", id: "m2", notes: "fast and cheap" },
+    "codex:m3": { backend: "codex", id: "m3" },
+  },
+  virtual_models: { auto: { profile: "auto" } },
+  profiles: { auto: { default: { route: "claude-code:m1", fallbacks: ["claude-code:m2", "codex:m3"] } } },
+});
 
 describe("feature extraction", () => {
   it("detects fences, stack traces, paths, diffs", () => {
@@ -37,101 +50,114 @@ describe("classifier", () => {
   });
 });
 
-describe("rule matching", () => {
-  const cls = { type: "debug", complexity: "medium", contextSize: "small", confidence: 0.9, source: "heuristic" } as const;
-  const f = extractFeatures(user("x"), { mode: "readonly" }).features;
-  it("explains failing conditions", () => {
-    const ev = evaluateRule({ name: "r", when: { type: ["review"], complexity: ["medium"] }, route: "a", fallbacks: [] }, cls, f, "x", "readonly");
-    expect(ev.matched).toBe(false);
-    expect(ev.checks.find((k) => k.field === "type")?.detail).toContain("∉");
-    expect(ev.checks.find((k) => k.field === "complexity")?.pass).toBe(true);
-  });
-  it("keywords and regex", () => {
-    const ev = evaluateRule({ name: "r", when: { keywords: ["deploy"], regex: "^ship" }, route: "a", fallbacks: [] }, cls, f, "ship the deploy", "readonly");
-    expect(ev.matched).toBe(true);
-  });
-  it("empty when never matches", () => expect(evaluateRule({ name: "r", when: {}, route: "a", fallbacks: [] }, cls, f, "", "readonly").matched).toBe(false));
-  it("first match wins", async () => {
-    const cfg = cfgOf((c) => { c.profiles.p.rules = [
-      { name: "one", when: { keywords: ["zzz"] }, route: "b" }, { name: "two", when: { keywords: ["zzz"] }, route: "a" } ]; });
-    const s = await route({ config: cfg, model: "auto", messages: user("zzz"), mode: "readonly" });
-    expect(s.route.matchedRule).toBe("one");
-    expect(s.evaluations).toHaveLength(1);
-  });
-  it("falls to default and records why", async () => {
-    const s = await route({ config: cfgOf(), model: "auto", messages: user("hello"), mode: "readonly" });
-    expect(s.route.matchedRule).toBeNull();
-    expect(s.route.reason).toContain("profile default");
-  });
-});
-
-describe("LLM classifier fallback", () => {
-  const cfg = () => cfgOf((c) => {
-    c.virtual_models.manual = { profile: "p" };
-    c.profiles.p.classifier = { llmFallback: true, confidenceThreshold: 0.6, model: "b" };
-    c.profiles.p.rules = [{ name: "reviews", when: { type: ["review"] }, route: "b" }];
-  });
-  it("is used only on low confidence, then rules re-run", async () => {
-    let calls = 0;
-    const llm = async () => { calls++; return '{"type":"review","complexity":"medium"}'; };
-    const s = await route({ config: cfg(), model: "manual", messages: user("hello there"), mode: "readonly", llm });
-    expect(s.llmClassifierUsed).toBe(true);
-    expect(s.classification.source).toBe("llm");
-    expect(s.route.matchedRule).toBe("reviews");
-    await route({ config: cfg(), model: "manual", messages: user("hello there"), mode: "readonly", llm });
-    expect(calls).toBe(1); // cached by prompt hash
-  });
-  it("falls back to heuristic result when the LLM fails", async () => {
-    const s = await route({ config: cfg(), model: "manual", messages: user("totally new unseen prompt 123"), mode: "readonly", llm: async () => null });
-    expect(s.classification.source).not.toBe("llm");
-  });
-  it("is skipped for confident prompts", async () => {
-    let calls = 0;
-    await route({ config: cfg(), model: "manual", messages: user("Traceback (most recent call last)\n  File \"a.py\", line 3\nTypeError bug crash error"), mode: "readonly", llm: async () => { calls++; return null; } });
-    expect(calls).toBe(0);
-  });
-});
-
-describe("Auto routing", () => {
-  it("uses local rules, keeps economy work lightweight, and skips paid classification", async () => {
-    const config = cfgOf((c) => {
-      c.profiles.p.economy = "b";
-      c.profiles.p.classifier = { llmFallback: true, model: "b" };
+describe("main model delegation", () => {
+  const ask = (reply: string | null, extra: Partial<Parameters<typeof route>[0]> = {}) => {
+    const prompts: { alias: string; prompt: string }[] = [];
+    const run = route({
+      config: cfgOf(), model: "auto", messages: user("write a haiku"), mode: "readonly", ...extra,
+      mainModelPlanner: async (alias, prompt) => { prompts.push({ alias, prompt }); return reply; },
     });
-    const llm = async () => { throw new Error("unexpected model call"); };
-    const simulate = (prompt: string, mode: "readonly" | "edit" = "readonly") =>
-      route({ config, model: "auto", mode, messages: user(prompt), llm });
-    expect((await simulate("Write release notes for the failing login bug.")).route).toMatchObject({ model: "b", fallbacks: ["a"] });
-    expect((await simulate("Write release notes.", "edit")).route.model).toBe("a");
-    expect((await simulate("Write release notes. " + "x".repeat(8_000))).route.model).toBe("a");
-    expect((await simulate("Audit the site for technical SEO.")).route.model).toBe("a");
-    expect((await simulate("unfamiliar task")).llmClassifierUsed).toBe(false);
+    return { run, prompts };
+  };
+  it("asks the main model, naming every candidate, and runs the model it picks", async () => {
+    const { run, prompts } = ask('{"model":"claude-code:m2"}');
+    const s = await run;
+    expect(s.route).toMatchObject({ model: "claude-code:m2", backend: "claude-code", modelId: "m2", fallbacks: ["claude-code:m1"], overridden: false });
+    expect(s.route.reason).toBe("Main model delegated to claude-code:m2");
+    expect(s.llmClassifierUsed).toBe(true);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]!.alias).toBe("claude-code:m1");
+    for (const alias of ["claude-code:m1", "claude-code:m2", "codex:m3"]) expect(prompts[0]!.prompt).toContain(`"alias":"${alias}"`);
+    expect(prompts[0]!.prompt).toContain("fast and cheap");
+  });
+  it("keeps the main model when it keeps the task or answers badly", async () => {
+    expect((await ask('{"model":"claude-code:m1"}').run).route.reason).toBe("Main model kept the task");
+    for (const reply of ["not json", '{"model":"made-up"}', null]) {
+      const s = await ask(reply).run;
+      expect(s.route.model).toBe("claude-code:m1");
+      expect(s.route.reason).toContain("Using the main model");
+    }
+  });
+  it("falls back to a model on another backend when the main model's own backend fails", async () => {
+    const s = await ask('{"model":"claude-code:m1"}').run;
+    expect(s.route.fallbacks).toEqual(["codex:m3"]);
+  });
+  it("does not ask when only one model is eligible, or for a preview", async () => {
+    const config = cfgOf();
+    config.backends.codex = { ...backend, enabled: false };
+    config.profiles.auto!.default.fallbacks = ["codex:m3"];
+    let calls = 0;
+    const s = await route({ config, model: "auto", messages: user("x"), mode: "readonly", mainModelPlanner: async () => { calls++; return null; } });
+    expect(s.route.model).toBe("claude-code:m1");
+    expect(s.route.reason).toBe("Only one eligible model");
+    expect(calls).toBe(0);
+    expect((await route({ config: cfgOf(), model: "auto", messages: user("x"), mode: "readonly" })).route.reason).toContain("Preview uses the main model");
+  });
+  it("skips models on backends that are not ready and models that cannot take images", async () => {
+    const config = cfgOf();
+    config.backends.codex = { ...backend, enabled: false };
+    const picked = await route({ config, model: "auto", messages: user("x"), mode: "readonly", mainModelPlanner: async () => '{"model":"codex:m3"}' });
+    expect(picked.route.model).toBe("claude-code:m1");
+    const s = await route({
+      config: cfgOf(), model: "auto", messages: [{ role: "user", content: [{ type: "text", text: "see" }, { type: "image_url", image_url: { url: "x" } }] }], mode: "readonly",
+      canRouteTo: (id) => id === "codex", mainModelPlanner: async () => { throw new Error("main cannot take images, so it must not be asked"); },
+    });
+    expect(s.route).toMatchObject({ model: "codex:m3", reason: "Main model unavailable for this request. Using an eligible alternative." });
+  });
+  it("hands the previous model and conversation context to the main model", async () => {
+    const { run, prompts } = ask('{"model":"claude-code:m2"}', { previousModel: "claude-code:m2", plannerContext: () => "earlier turn" });
+    await run;
+    expect(prompts[0]!.prompt).toContain('"previousModel":"claude-code:m2"');
+    expect(prompts[0]!.prompt).toContain("earlier turn");
+  });
+  it("labels the task with the local classifier without calling any model", async () => {
+    const s = await route({ config: cfgOf(), model: "auto", messages: user("what is a monad?"), mode: "readonly" });
+    expect(s.classification).toMatchObject({ type: "qa", complexity: "trivial" });
+    expect(s.evaluations).toEqual([]);
   });
 });
 
 describe("overrides", () => {
   it("provider/model form", async () => {
-    const s = await route({ config: cfgOf(), model: "fake/model-b", messages: user("x"), mode: "readonly" });
-    expect(s.route.model).toBe("b"); expect(s.route.overridden).toBe(true);
+    const s = await route({ config: cfgOf(), model: "codex/m3", messages: user("x"), mode: "readonly" });
+    expect(s.route.model).toBe("codex:m3"); expect(s.route.overridden).toBe(true);
   });
-  it("rejects models outside the allowlist", async () => {
-    await expect(route({ config: cfgOf(), model: "auto", messages: user("x"), mode: "readonly", overrides: { model: "gpt-nope" } })).rejects.toThrow(/not in the configured models/);
+  it("accepts a model id or alias, with or without a backend", async () => {
+    const run = (o: { backend?: string; model?: string }) => route({ config: cfgOf(), model: "auto", messages: user("x"), mode: "readonly", overrides: o }).then((s) => s.route.model);
+    expect(await run({ model: "m2" })).toBe("claude-code:m2");
+    expect(await run({ model: "codex:m3" })).toBe("codex:m3");
+    expect(await run({ backend: "codex" })).toBe("codex:m3");
+  });
+  it("rejects models that were not discovered", async () => {
+    await expect(route({ config: cfgOf(), model: "auto", messages: user("x"), mode: "readonly", overrides: { model: "gpt-nope" } })).rejects.toThrow(/not an available model/);
+  });
+  it("pins a resumed session to its model", async () => {
+    const s = await route({ config: cfgOf(), model: "auto", messages: user("x"), mode: "readonly", sessionModel: "codex:m3" });
+    expect(s.route).toMatchObject({ model: "codex:m3", fallbacks: [], reason: "session resume → codex:m3" });
   });
   it("unknown virtual model", async () => {
     await expect(route({ config: cfgOf(), model: "nope", messages: user("x"), mode: "readonly" })).rejects.toThrow(/does not exist/);
   });
 });
 
-describe("config validation", () => {
-  const issues = (patch: (c: any) => void) => { const r = parseConfig(YAML.stringify(baseConfig("/tmp", patch)), "router.yaml"); return r.ok ? [] : r.issues; };
-  it("accepts valid", () => expect(issues(() => {})).toEqual([]));
-  it("points at the offending path", () => {
-    const i = issues((c) => { c.profiles.p.rules = [{ name: "x", when: {}, route: "ghost" }]; });
-    expect(i[0]).toMatchObject({ file: "router.yaml", path: "profiles.p.rules[0].route" });
+describe("settings validation", () => {
+  const base = { workdir: { default: "/tmp" } };
+  it("fills defaults: no main model, read-only, standard ports", () => {
+    expect(SettingsSchema.parse(base)).toMatchObject({
+      mainModel: null, mode: "readonly", timeoutMs: 600_000,
+      server: { host: "127.0.0.1", port: 8787, adminPort: 8788 }, logging: { retentionDays: 30, redactPrompts: false, redactResponses: false },
+    });
   });
-  it("bad regex", () => expect(issues((c) => { c.profiles.p.rules = [{ name: "x", when: { regex: "(" }, route: "a" }]; })[0]?.path).toBe("profiles.p.rules[0].when.regex"));
-  it("model with unknown backend", () => expect(issues((c) => { c.models.a.backend = "zzz"; }).some((i) => i.path === "models.a.backend")).toBe(true));
-  it("reports yaml syntax errors with line", () => { const r = parseConfig("a: [1,"); expect(r.ok).toBe(false); });
+  it("rejects bad values", () => {
+    expect(SettingsSchema.safeParse({ ...base, mode: "root" }).success).toBe(false);
+    expect(SettingsSchema.safeParse({ ...base, mainModel: { backend: "codex", id: "" } }).success).toBe(false);
+    expect(SettingsSchema.safeParse({ ...base, timeoutMs: 5 }).success).toBe(false);
+  });
+  it("patches are strict and partial", () => {
+    expect(SettingsPatchSchema.parse({ workdir: { allowedRoots: ["/a"] } })).toEqual({ workdir: { allowedRoots: ["/a"] } });
+    expect(SettingsPatchSchema.safeParse({ server: { port: 1 } }).success).toBe(false);
+    expect(SettingsPatchSchema.safeParse({ mainModel: null }).success).toBe(true);
+  });
 });
 
 describe("workdir safety", () => {

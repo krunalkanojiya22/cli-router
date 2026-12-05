@@ -2,14 +2,13 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { streamSSE } from "hono/streaming";
 import crypto from "node:crypto";
-import os from "node:os";
-import YAML from "yaml";
-import { CreateKeySchema, SimulateInputSchema, ChatMessageSchema } from "@agent-router/schema";
+import { CreateKeySchema, ChatMessageSchema } from "@agent-router/schema";
 import { z } from "zod";
 import type { Gateway } from "../../service.js";
 import type { ConfigManager } from "../../config/manager.js";
 import type { Store } from "../../store/db.js";
 import type { Backend } from "../../backends/types.js";
+import type { HealthMonitor } from "../../backends/health.js";
 import type { EventBus } from "../../observability/bus.js";
 import { route, RoutingError } from "../../routing/engine.js";
 import { resolveWorkdir, WorkdirError } from "../../runtime/workdir.js";
@@ -27,7 +26,7 @@ function safeEqual(a: string, b: string) {
 }
 
 export function adminRoutes(d: {
-  gw: Gateway; cfg: ConfigManager; store: Store; backends: Map<string, Backend>; bus: EventBus; adminToken: string; startedAt: number;
+  gw: Gateway; cfg: ConfigManager; health: HealthMonitor; store: Store; backends: Map<string, Backend>; bus: EventBus; adminToken: string; startedAt: number;
   extraOrigins?: string[];
 }) {
   const app = new Hono();
@@ -78,93 +77,29 @@ export function adminRoutes(d: {
     });
   });
 
-  // ---------- backends ----------
-  const backendInfo = async (id: string) => {
-    const b = d.backends.get(id), cfg = d.cfg.config.backends[id], pool = d.gw.pools.get(id);
-    const st = b ? await b.isAvailable() : { ok: false, error: "no adapter" };
-    return {
-      id, enabled: cfg?.enabled ?? false, command: cfg?.command ?? null, maxConcurrency: cfg?.maxConcurrency ?? 0,
-      active: pool?.active ?? 0, queued: pool?.queued ?? 0, ...st,
-    };
-  };
-  app.get("/backends", async (c) => c.json(await Promise.all(Object.keys(d.cfg.config.backends).map(backendInfo))));
-  app.post("/backends/:id/check", async (c) => {
-    const id = c.req.param("id");
-    if (!d.cfg.config.backends[id]) return fail(c, 404, `unknown backend '${id}'`);
-    return c.json(await backendInfo(id));
-  });
-  /** Detect installed CLIs regardless of config (onboarding). */
-  app.get("/detect", async (c) => {
-    const entries = await Promise.all(["claude-code", "codex"].map(async (id) => {
-      const backend = d.backends.get(id);
-      return [id, backend ? await backend.isAvailable() : { ok: false, error: "no adapter" }] as const;
-    }));
-    return c.json(Object.fromEntries(entries));
-  });
+  // ---------- health ----------
+  const healthBody = () => ({ ready: d.cfg.ready, main: d.cfg.main, backends: d.cfg.backendHealth });
+  /** Installed / logged-in / models for every CLI. The dashboard's Setup page is built on this. */
+  app.get("/health", (c) => c.json(healthBody()));
+  /** Re-check the CLIs now, including model discovery (after the user installs or logs in). */
+  app.post("/health/refresh", async (c) => { await d.health.refresh(true); return c.json(healthBody()); });
+  app.get("/backends", (c) => c.json(d.cfg.backendHealth.map((h) => {
+    const pool = d.gw.pools.get(h.id);
+    return { ...h, enabled: h.ready, active: pool?.active ?? 0, queued: pool?.queued ?? 0 };
+  })));
 
-  app.get("/backends/:id/models", async (c) => {
-    const backend = d.backends.get(c.req.param("id"));
-    if (!backend?.listModels) return fail(c, 404, "Model discovery is unavailable for this backend.");
-    const { workdir } = d.cfg.config;
-    let cwd = os.tmpdir();
-    try { cwd = resolveWorkdir(undefined, workdir.default, workdir.allowedRoots); }
-    catch (e) { if (!(e instanceof WorkdirError)) throw e; }
-    try { return c.json({ models: await backend.listModels(cwd) }); }
-    catch { return c.json({ error: { message: "The backend could not list models." } }, 502); }
+  // ---------- settings ----------
+  app.get("/settings", (c) => c.json({ settings: d.cfg.settings, main: d.cfg.main }));
+  app.put("/settings", async (c) => {
+    const settings = d.cfg.updateSettings(await c.req.json());
+    return c.json({ settings, main: d.cfg.main });
   });
-
-  // ---------- config ----------
-  app.get("/config", (c) => c.json({ raw: d.cfg.rawYaml, parsed: d.cfg.config, file: d.cfg.file, reloadError: d.cfg.lastError }));
-  app.put("/config", async (c) => {
-    const { yaml } = z.object({ yaml: z.string() }).parse(await c.req.json());
-    const r = d.cfg.save(yaml, "dashboard");
-    return r.ok ? c.json({ ok: true }) : c.json({ ok: false, issues: r.issues }, 400);
-  });
-  app.post("/config/validate", async (c) => {
-    const { yaml } = z.object({ yaml: z.string() }).parse(await c.req.json());
-    const r = d.cfg.validate(yaml);
-    return c.json(r.ok ? { ok: true } : { ok: false, issues: r.issues });
-  });
-  app.get("/config/history", (c) => c.json(d.store.listHistory()));
-  app.post("/config/history/:id/revert", (c) => {
-    const r = d.cfg.revert(Number(c.req.param("id")));
-    return r.ok ? c.json({ ok: true }) : c.json({ ok: false, issues: r.issues }, 400);
-  });
-
-  // CRUD helpers: edit the YAML document in place (comments preserved), validate, save.
-  const section = (name: "models" | "profiles" | "virtual_models") => {
-    const mutate = (fn: (doc: YAML.Document) => void) => {
-      const doc = YAML.parseDocument(d.cfg.rawYaml);
-      fn(doc);
-      return d.cfg.save(doc.toString(), "dashboard");
-    };
-    app.get(`/${name.replace("_", "-")}`, (c) => c.json(d.cfg.config[name]));
-    app.put(`/${name.replace("_", "-")}/:key`, async (c) => {
-      const key = c.req.param("key"), body = await c.req.json();
-      const r = mutate((doc) => { if (!doc.has(name)) doc.set(name, doc.createNode({})); doc.setIn([name, key], doc.createNode(body)); });
-      return r.ok ? c.json({ ok: true }) : c.json({ ok: false, issues: r.issues }, 400);
-    });
-    app.delete(`/${name.replace("_", "-")}/:key`, (c) => {
-      const key = c.req.param("key");
-      const r = mutate((doc) => { doc.deleteIn([name, key]); });
-      return r.ok ? c.json({ ok: true }) : c.json({ ok: false, issues: r.issues }, 400);
-    });
-  };
-  section("models"); section("profiles"); section("virtual_models");
 
   // ---------- routing ----------
   app.post("/routing/simulate", async (c) => {
-    const input = SimulateInputSchema.parse(await c.req.json());
-    const messages = z.array(ChatMessageSchema).parse(input.messages);
-    let cfg = d.cfg.config;
-    if (input.draft_yaml) {
-      const r = d.cfg.validate(input.draft_yaml);
-      if (!r.ok) return c.json({ error: { message: "draft config is invalid", code: "invalid_draft" }, issues: r.issues }, 400);
-      cfg = r.config;
-    }
-    const model = input.virtual_model ?? (cfg.virtual_models.auto ? "auto" : Object.keys(cfg.virtual_models)[0] ?? "");
+    const input = z.object({ virtual_model: z.string().optional(), mode: z.enum(["readonly", "edit"]).default("readonly"), messages: z.array(ChatMessageSchema).min(1) }).parse(await c.req.json());
     try {
-      return c.json(await route({ config: cfg, model, messages, mode: input.mode, profileOverride: input.profile }));
+      return c.json(await route({ config: d.cfg.config, model: input.virtual_model ?? "auto", messages: input.messages, mode: input.mode }));
     } catch (e) {
       if (e instanceof RoutingError) return fail(c, 400, e.message, { code: e.code });
       throw e;
@@ -245,22 +180,6 @@ export function adminRoutes(d: {
         }
       } finally { handle.abort(); }
     });
-  });
-
-  /** Verify a model alias by running a tiny prompt. */
-  app.post("/models/:alias/verify", async (c) => {
-    const alias = c.req.param("alias"), m = d.cfg.config.models[alias];
-    if (!m) return fail(c, 404, "unknown model alias");
-    const handle = await d.gw.prepare({
-      virtualModel: Object.keys(d.cfg.config.virtual_models)[0] ?? "", key: null, source: "playground",
-      messages: [{ role: "user", content: "Reply with the single word: ok" }], overrides: { model: alias },
-    });
-    let text = "";
-    for await (const ev of handle.stream) {
-      if (ev.type === "text") text += ev.text;
-      else if (ev.type === "error") return c.json({ ok: false, error: ev.error.message });
-    }
-    return c.json({ ok: true, output: text.slice(0, 200) });
   });
 
   return app;

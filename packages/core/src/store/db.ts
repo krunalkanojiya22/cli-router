@@ -49,10 +49,8 @@ export class Store {
         created_at INTEGER NOT NULL, last_used_at INTEGER, allowed_profiles TEXT, rate_limit_per_min INTEGER,
         can_edit INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0
       );
-      CREATE TABLE IF NOT EXISTS config_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, source TEXT NOT NULL,
-        yaml TEXT NOT NULL, diff TEXT NOT NULL
-      );
+      CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      DROP TABLE IF EXISTS config_history;
       CREATE TABLE IF NOT EXISTS sessions (
         key_id TEXT NOT NULL, id TEXT NOT NULL, backend_session_id TEXT NOT NULL,
         virtual_model TEXT NOT NULL, profile TEXT NOT NULL, backend TEXT NOT NULL,
@@ -244,14 +242,13 @@ export class Store {
     })();
   }
 
-  // ---- config history ----
-  addHistory(source: string, yaml: string, diff: string) {
-    return Number(this.db.prepare("INSERT INTO config_history (at,source,yaml,diff) VALUES (?,?,?,?)").run(Date.now(), source, yaml, diff).lastInsertRowid);
+  // ---- settings ----
+  getSetting<T>(key: string): T | undefined {
+    const row = this.db.prepare("SELECT value FROM settings WHERE key=?").get(key) as { value: string } | undefined;
+    if (!row) return undefined;
+    try { return JSON.parse(row.value) as T; } catch { return undefined; }
   }
-  listHistory() {
-    return this.db.prepare("SELECT id, at, source, diff FROM config_history ORDER BY id DESC LIMIT 100").all() as { id: number; at: number; source: string; diff: string }[];
-  }
-  getHistory(id: number) {
-    return this.db.prepare("SELECT * FROM config_history WHERE id=?").get(id) as { id: number; at: number; source: string; yaml: string; diff: string } | undefined;
+  setSetting(key: string, value: unknown) {
+    this.db.prepare("INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(key, JSON.stringify(value));
   }
 }

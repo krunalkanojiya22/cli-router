@@ -2,7 +2,7 @@
 
 **An OpenAI-compatible gateway for your local coding agents, packaged as a macOS desktop app.**
 
-Point Cursor, Continue, the OpenAI SDK or `curl` at Agent Router and pick a *virtual model* such as `auto`, `fast` or `sonnet-5.5`. The router classifies each task, chooses a concrete model from your own configuration, runs it through **Claude Code** or **Codex CLI**, and returns the result in standard OpenAI format. A built-in dashboard lets you edit routing, try prompts, and see why every request went where it did.
+Point Cursor, Continue, the OpenAI SDK or `curl` at Agent Router and use the model `auto`. The router checks that your **Claude Code** and **Codex CLI** installs are present and logged in, then a **main model** that you choose (or that is picked for you) reads each request and delegates it to the best-fit model your CLIs offer. The result comes back in standard OpenAI format. There is no config file to write: setup is a single dashboard page, and a built-in Activity view shows why every request went where it did.
 
 ```
  Cursor / Continue / OpenAI SDK / curl
@@ -11,11 +11,13 @@ Point Cursor, Continue, the OpenAI SDK or `curl` at Agent Router and pick a *vir
  ┌─────────────────────────────────────────────────────────────┐
  │ Agent Router (Electron app, tray-resident)                  │
  │                                                             │
- │  features → classifier → rules → (LLM fallback) → fallbacks │
- │                              │                              │
- │                    ┌─────────┴─────────┐                    │
- │                    ▼                   ▼                    │
- │             Claude Code CLI       Codex CLI                 │
+ │   CLI health ─► main model ─► chosen model ─► fallbacks     │
+ │   (installed,    (reads the    (from everything             │
+ │    logged in,     request)      the CLIs offer)             │
+ │    models)                │                                 │
+ │                    ┌──────┴────────┐                        │
+ │                    ▼               ▼                        │
+ │             Claude Code CLI    Codex CLI                    │
  └─────────────────────────────────────────────────────────────┘
                 │
                 ▼   OpenAI-format response + x_router decision
@@ -30,7 +32,7 @@ macOS first (Electron). The same gateway also runs headless with `router start`.
 - [Quick start](#quick-start)
 - [Using the gateway](#using-the-gateway)
 - [How routing works](#how-routing-works)
-- [Configuration](#configuration)
+- [Settings and data](#settings-and-data)
 - [Dashboard](#dashboard)
 - [Security model](#security-model)
 - [Project layout](#project-layout)
@@ -41,23 +43,25 @@ macOS first (Electron). The same gateway also runs headless with `router start`.
 ## Features
 
 - **Drop-in OpenAI API.** `/v1/chat/completions` (streaming and non-streaming), a text subset of `/v1/responses`, and `/v1/models`. Existing SDKs and editors work by changing the base URL.
-- **Task-aware routing.** Auto can ask the primary model to choose from configured candidates, or route locally using ordered rules and an optional economy model.
-- **Two backends.** Run requests through Claude Code or Codex. Model IDs live in `router.yaml`.
-- **Safe fallback.** If a backend fails before any output has streamed, the router moves to the next model in the chain. In edit mode it only falls back before any tool has run.
-- **Auto routing with persistent memory.** Choose one primary model, then send `model: "auto"` and reuse an `X-Session-Id` to keep context across model switches and restarts.
+- **Zero config files.** Settings live in the app's SQLite database with sensible defaults. Installed CLIs, login state and model catalogs are discovered automatically.
+- **Main-model delegation.** One main model decides which model handles each request. Pick it on the Setup page or let the router choose.
+- **Two backends.** Run requests through Claude Code or Codex. One ready CLI is enough.
+- **Safe fallback.** If a backend fails before any output has streamed, the router moves to the next model. In edit mode it only falls back before any tool has run.
+- **Persistent conversations.** Reuse an `X-Session-Id` to keep context across model switches and restarts.
 - **Read-only by default.** Edit mode needs both an explicit request and a key that is allowed to edit. Workdirs are checked against an allowlist using real paths.
-- **Explainable.** Every decision stores its features, the rule that matched, the chosen model, fallbacks, timing and token usage, and is returned in the response as `x_router`.
-- **Desktop app.** Tray-resident, onboarding wizard that discovers the models your installed CLIs offer, admin token in the OS keychain, hot-reloading config with diff and revert.
+- **Explainable.** Every decision stores the chosen model, the reason, fallbacks, timing and token usage, and is returned in the response as `x_router`.
+- **Desktop app.** Tray-resident, admin token in the OS keychain, four-page dashboard.
 - **Operable.** Per-key rate limits, global and per-backend concurrency pools (429 when full), client abort kills the child process, Prometheus metrics, health and readiness endpoints.
 
 ## Requirements
 
 - macOS (the desktop app). The headless gateway needs only Node.
 - Node.js 22 or newer.
-- For real backends, at least one of:
-  - `claude` (Claude Code CLI), signed in
-  - `codex` (Codex CLI), signed in
-- Install Claude Code or Codex before setting up the desktop app.
+- At least one of these, installed and logged in:
+  - `claude` (Claude Code CLI): `npm install -g @anthropic-ai/claude-code`, then `claude auth login`
+  - `codex` (Codex CLI): `npm install -g @openai/codex`, then `codex login`
+
+The Setup page shows what is missing and how to fix it.
 
 ## Quick start
 
@@ -68,9 +72,9 @@ npm install
 npm run dev
 ```
 
-`npm run dev` rebuilds the native SQLite module for Electron, builds the dashboard and opens the app. Each dev launch starts with empty API keys, decisions, and conversation memory. Model settings in `router.yaml` are retained. Packaged launches keep their persistent database.
+`npm run dev` rebuilds the native SQLite module for Electron, builds the dashboard and opens the app. Each dev launch starts with an empty database (no API keys, decisions or conversation memory). Packaged launches keep their persistent database.
 
-On first launch, Agent Router checks for `claude` and `codex`. Choose a primary model or accept the suggestion, then open the dashboard. Auto configures candidates from the installed CLI catalogs. Create an API key later under **API keys** when connecting another client.
+On first launch the **Setup** page checks `claude` and `codex`, shows which are installed and logged in, and picks a main model for you. Change it any time. Then create an API key under **Settings → API keys** to connect a client.
 
 Closing the window leaves the gateway running. Use the menu bar icon to reopen the dashboard or quit.
 
@@ -88,11 +92,13 @@ open -gj -a "$PWD/node_modules/electron/dist/Electron.app" --args \
 
 ```bash
 npm run native:node
-node apps/gateway/bin/router.mjs doctor [--verify]   # check CLIs and model ids
-node apps/gateway/bin/router.mjs start               # run the gateway without Electron
+node apps/gateway/bin/router.mjs doctor [--verify]         # check CLIs, login and models
+node apps/gateway/bin/router.mjs start [--workdir <dir>]   # run the gateway without Electron
 node apps/gateway/bin/router.mjs keys create|list|revoke
-npm run demo                                         # scripted demo on the fake backend
+npm run demo                                               # scripted demo on the fake backend
 ```
+
+Headless settings come from flags and environment variables; see [`.env.example`](.env.example).
 
 | Service | Address |
 |---|---|
@@ -135,7 +141,7 @@ const client = new OpenAI({
 
 ### Cursor and Continue
 
-Set the OpenAI base URL to `http://127.0.0.1:8787/v1`, use your router key as the API key, and use a virtual model name (`auto`, `fast`, `sonnet-5.5`) as the model. In Continue: provider `openai`, with `apiBase`, `apiKey` and `model`.
+Set the OpenAI base URL to `http://127.0.0.1:8787/v1`, use your router key as the API key, and use `auto` as the model. In Continue: provider `openai`, with `apiBase`, `apiKey` and `model`. The Setup page has copy buttons for the base URL and model.
 
 Tools defined by the client are ignored (the response carries `X-Router-Warning`). The agent CLI uses its own tools.
 
@@ -145,10 +151,10 @@ Tools defined by the client are ignored (the response carries `X-Router-Warning`
 |---|---|
 | `X-Workdir` | Directory the agent runs in. Must be inside an allowed root. |
 | `X-Mode: edit` | Allow file edits. Requires a key with edit permission. |
-| `X-Route-Backend`, `X-Route-Model` | Bypass the classifier. Subject to the config allowlist. A `provider/model` model name does the same. |
-| `X-Session-Id` | UUID that keeps a conversation across turns, including model switches with `auto`. |
+| `X-Route-Backend`, `X-Route-Model` | Skip delegation and run a specific discovered model. A `provider/model` model name does the same. |
+| `X-Session-Id` | UUID that keeps a conversation across turns, including model switches. |
 
-Responses include `X-Router-Backend`, `X-Router-Model`, `X-Router-Profile`, `X-Router-Decision-Id` and an `x_router` body field.
+Responses include `X-Router-Backend`, `X-Router-Model`, `X-Router-Decision-Id` and an `x_router` body field.
 
 ### Responses API and session resume
 
@@ -163,11 +169,11 @@ second = client.responses.create(model="auto", input="What did I call my project
 print(second.output_text)
 ```
 
-Send the same UUID and API key on every turn, including the first. The header works on both completion endpoints, and a successful turn returns it as `x_router.session_id`. Later turns only need the new message. Each conversation stays bound to its virtual model, profile, workdir, and mode. Send edit mode again if the original turn used it. Concurrent turns on one session return `409 session_busy`.
+Send the same UUID and API key on every turn, including the first. The header works on both completion endpoints, and a successful turn returns it as `x_router.session_id`. Later turns only need the new message. Each conversation stays bound to its workdir and mode, so send edit mode again if the original turn used it. Concurrent turns on one session return `409 session_busy`.
 
-With `auto`, the gateway saves text turns and tool activity summaries in SQLite. It reuses the CLI session when possible and sends a bounded handoff when switching models. Other virtual models resume the original CLI session. Router session history expires after the configured retention period of inactivity. Calls without the header remain ephemeral.
+The gateway saves text turns and tool activity summaries in SQLite. It reuses the CLI session when the same model handles the next turn, and sends a bounded handoff when the main model switches models. Router session history expires after the configured retention period of inactivity. Calls without the header remain ephemeral.
 
-In **Models & backends → Auto routing**, enable **Let the primary model choose** to delegate model selection on live requests. This adds a routing call when several models are eligible. The rules option routes locally. **Decisions** shows the chosen route, routing-pass usage when reported, and whether the router resumed a CLI session or sent a conversation handoff.
+**Activity** shows the chosen route, why it was chosen, routing-pass usage when reported, and whether the router resumed a CLI session or sent a conversation handoff.
 
 ### Other endpoints
 
@@ -175,68 +181,42 @@ In **Models & backends → Auto routing**, enable **Let the primary model choose
 
 ## How routing works
 
-1. **Features.** Prompt length, code and file signals, number of files mentioned, edit intent and similar cues.
-2. **Classification.** A heuristic classifier assigns a task type (`code-edit`, `debug`, `review`, `qa`, `explain`, `refactor`, `agentic-multifile`) and a complexity (`trivial`, `medium`, `hard`).
-3. **Rules.** The first matching rule chooses the model and its fallback chain.
-4. **Model selection.** In rules mode an unmatched request can stay on the last model for a follow-up, use the economy model, or use the primary. In primary mode the primary chooses directly from the configured candidates.
-5. **Execution.** The chosen backend runs under its concurrency pool. On failure before output, the router tries the fallbacks in order.
+1. **Health.** The router checks each CLI: installed, logged in, and which models it offers. It re-checks every minute. A CLI that is installed and not known to be logged out is *ready*. One ready CLI is enough; with none ready, requests return `503 no_backend_ready`.
+2. **Main model.** Your saved choice is used when its CLI is ready. Otherwise the router picks one automatically (Claude Code first, then Codex).
+3. **Overrides.** `X-Route-Backend`, `X-Route-Model` or `provider/model` skip delegation. A pinned `X-Session-Id` conversation keeps its context.
+4. **Delegation.** The main model gets the task, short conversation context, the mode and the list of eligible models, and replies with the one that should run it. If it fails or answers badly, the main model handles the task itself. With only one eligible model there is no extra call.
+5. **Execution.** The chosen backend runs under its concurrency pool. On failure before output, the router tries a fallback on a different backend where possible.
 
-Full rule semantics: [docs/routing.md](docs/routing.md).
+Details: [docs/routing.md](docs/routing.md).
 
-## Configuration
+## Settings and data
 
-`router.yaml` is the source of truth. The desktop app keeps it at `~/Library/Application Support/Agent Router/router.yaml` (Settings and the tray menu have a "Reveal in Finder" action). The sample in the repository root runs entirely on the fake backend.
+There is no `router.yaml`. The app stores its settings in SQLite inside the data folder (desktop: `~/Library/Application Support/Agent Router`; use **Reveal data folder** in Settings or the tray menu). Edit them in the dashboard:
 
-```yaml
-server: { host: 127.0.0.1, port: 8787, adminPort: 8788 }
-workdir: { default: ~/projects, allowedRoots: [~/projects] }
-defaults: { mode: readonly, timeoutMs: 600000 }
+| Where | Setting |
+|---|---|
+| Setup | Main model (or automatic) |
+| Settings → General | Workdir allowlist and default workdir, default mode (read-only or edit), request timeout, decision-log retention, prompt/response redaction |
+| Settings → API keys | Create, revoke and scope keys; per-key rate limit and edit permission |
 
-backends:
-  claude-code: { enabled: true, maxConcurrency: 3, command: claude }
-  codex:       { enabled: true, maxConcurrency: 3, command: codex }
+Ports (`8787` API, `8788` admin) and CLI command paths can be overridden with `ROUTER_PORT`, `ROUTER_ADMIN_PORT`, `ROUTER_CLAUDE_COMMAND` and `ROUTER_CODEX_COMMAND`. The Claude adapter uses `--safe-mode` on releases that support it.
 
-models:                       # ids are whatever your CLI accepts
-  heavy-reasoner: { backend: claude-code, id: opus }
-  fast-coder:     { backend: codex,       id: gpt-6.2-sol }
-
-virtual_models:
-  auto: { profile: balanced }
-
-profiles:
-  balanced:
-    default: { route: fast-coder, fallbacks: [heavy-reasoner] }
-    rules:
-      - name: hard multi-file agentic
-        when: { type: [agentic-multifile, refactor], complexity: [hard] }
-        route: heavy-reasoner
-```
-
-- Edits on disk hot-reload atomically. An invalid file is rejected and the previous config stays active, with the error shown in the dashboard.
-- Saves from the dashboard write back to the file with a diff and a revertable history entry. Comments in the YAML are preserved.
-- Changes to `backends.*.command` or `extraArgs` apply after a restart.
-- When `extraArgs` is omitted, the Claude adapter uses `--safe-mode` on releases that support it. Set `extraArgs: []` to load your normal hooks and `CLAUDE.md`.
-
-More: [docs/backends.md](docs/backends.md) (verified CLI flags and quirks) and [docs/routing.md](docs/routing.md).
+More: [docs/backends.md](docs/backends.md) (verified CLI flags and quirks).
 
 ## Dashboard
 
 | Page | What it does |
 |---|---|
-| Overview | Request volume, latency, backend mix and recent decisions. |
-| Live requests | Requests in flight. Cancel kills the child process. |
-| Decisions | Searchable history with an evidence drawer, CSV and JSON export, and cURL replay. |
-| Routing rules | Drag to reorder, per-field validation, a test panel for draft changes, diff review and history. |
-| Models & backends | Configure models, enable backends, and verify that an id really runs. |
-| Chat | Send a message and see the response and routing decision. |
-| API keys | Create, revoke and scope keys. Secrets are shown once. |
-| Settings | Workdir allowlist, execution defaults, privacy and a raw YAML editor. |
+| Setup | CLI install and login status, main model picker, and copy-ready client connection details. |
+| Playground | Send a message and see the response and routing decision. |
+| Activity | **Live**: requests in flight (cancel kills the child process). **History**: searchable decisions with an evidence drawer, CSV and JSON export, and cURL replay. |
+| Settings | Workdir allowlist, execution defaults, privacy, and API keys (secrets are shown once). |
 
-The dashboard is built with [BoardUI](https://www.boardui.com) components, and charts use Recharts with BoardUI chart tokens. It follows the system light and dark theme. Decisions and Live requests are virtualized and keep headers visible while scrolling; use **Load more** in Decisions for older records.
+The dashboard is built with [BoardUI](https://www.boardui.com) components, and charts use Recharts with BoardUI chart tokens. It follows the system light and dark theme. History and Live tables are virtualized and keep headers visible while scrolling; use **Load more** in History for older records.
 
 ## Security model
 
-- **Read-only by default.** Edit mode requires `X-Mode: edit` (or a profile with `mode: edit`) and a key with edit permission.
+- **Read-only by default.** Edit mode requires `X-Mode: edit` and a key with edit permission.
 - **Workdir allowlist.** Paths are resolved with `realpath`, so traversal and symlink escapes are rejected.
 - **Process hygiene.** Backends run with argument arrays only (no shell), the prompt goes over stdin, and the environment is minimal. Abort and timeout send SIGTERM and then SIGKILL.
 - **Keys.** API keys are stored as salted SHA-256 hashes and shown once. Each key has its own rate limit.
@@ -273,7 +253,7 @@ npm run dist           # package a macOS .dmg/.zip (unsigned)
 
 **Native module.** `better-sqlite3` is compiled per runtime. Tests and the headless CLI need `npm run native:node`; the desktop app and E2E need `npm run native:electron`. `npm run dev`, `test:e2e`, `dist` and `ci` handle this for you. A `NODE_MODULE_VERSION` error means the other build is active.
 
-**Tests cover** routing and classification, config validation and hot reload, the OpenAI SDK contract, Responses API and session resume, adapter output parsing against recorded CLI fixtures, and the safety invariants (workdir traversal and symlinks, edit-mode gating, abort killing the child process). The Electron E2E test covers onboarding, key creation, a Playground run, history, keyboard navigation, theme persistence and background launch.
+**Tests cover** CLI health and model discovery, main-model resolution and delegation, the OpenAI SDK contract, Responses API and session resume, adapter output parsing against recorded CLI fixtures, and the safety invariants (workdir traversal and symlinks, edit-mode gating, abort killing the child process). The Electron E2E tests cover the Setup flow, main-model persistence, startup on a fresh database, key creation, a Playground run, Activity, keyboard navigation, theme persistence and background launch.
 
 **UI rules.** Use BoardUI components (`npx boardui@latest add <name> --yes` from `apps/dashboard`), semantic colour tokens and `cx()`. See `apps/dashboard/AGENTS.md`. Contributor and agent notes live in [AGENTS.md](AGENTS.md).
 
@@ -282,25 +262,26 @@ npm run dist           # package a macOS .dmg/.zip (unsigned)
 | Symptom | Fix |
 |---|---|
 | `NODE_MODULE_VERSION` mismatch | `npm run native:node` (tests and CLI) or `npm run native:electron` (app). |
-| CLI "not found" in the app | The app adds Homebrew and `~/.local/bin` to `PATH`. Otherwise set `backends.<id>.command` to an absolute path. |
+| `503 no_backend_ready` | Open Setup. Install or log in to Claude Code or Codex, then click **Check again**. |
+| CLI "not found" in the app | The app adds Homebrew and `~/.local/bin` to `PATH`. Otherwise start the app with `ROUTER_CLAUDE_COMMAND` / `ROUTER_CODEX_COMMAND` set to an absolute path. |
+| Saved main model is "unavailable" | Its CLI isn't ready, so one was picked automatically. Fix the CLI or choose another model on Setup. |
 | 403 `workdir_outside_allowlist` | Add the folder in Settings → Workdir allowlist. |
-| 400 `workdir_not_found` | The default workdir doesn't exist. Fix `workdir.default`. |
+| 400 `workdir_not_found` | The default workdir doesn't exist. Fix it in Settings. |
 | 403 `edit_not_permitted` | Use a key with edit permission and send `X-Mode: edit`. |
-| 429 `concurrency_limit_exceeded` | Raise `backends.<id>.maxConcurrency` or `queueTimeoutMs`. |
+| 429 `concurrency_limit_exceeded` | Wait for running requests to finish, or retry shortly. |
 | 409 `session_busy` | Another turn for that `X-Session-Id` is still running. |
-| Claude startup is slow or picks up your hooks | Omit `extraArgs` for safe mode, or set `extraArgs: []` to load your usual setup. See [docs/backends.md](docs/backends.md). |
-| Port in use | Change `server.port` or `adminPort` in `router.yaml` and restart. |
-| A model id behaves like a different model | Inspect the routed model in Decisions or use `router doctor --verify`. |
+| Port in use | Set `ROUTER_PORT` / `ROUTER_ADMIN_PORT` and restart. |
+| A model id behaves like a different model | Inspect the routed model in Activity or use `router doctor --verify`. |
 
 ## Status and roadmap
 
-Working today: the gateway, routing engine, both CLI adapters, resumable sessions, the full dashboard, and the Electron app with tray and background launch.
+Working today: the gateway, main-model delegation, both CLI adapters, resumable sessions, the four-page dashboard, and the Electron app with tray and background launch.
 
 Known gaps:
 
 - Usage and cost are best effort. `usage_estimated` is true when the CLI doesn't report them.
 - `npm run dist` builds are unsigned. Signing and notarization need Apple credentials, and the app has no icon yet.
-- Backend `command` and `extraArgs` changes need a restart.
-- The dashboard's main chunk is about 720 kB and could be split.
-- The Claude model list in onboarding isn't sorted.
+- CLI command path changes need a restart.
+- The dashboard's main chunk is about 717 kB and could be split.
+- The Claude model list isn't sorted.
 - No start-at-login option yet.

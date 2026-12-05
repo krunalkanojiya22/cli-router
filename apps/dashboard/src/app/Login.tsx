@@ -10,7 +10,7 @@ export function Login({ onDone }: { onDone: () => void }) {
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(null);
     setToken(value.trim(), remember);
-    try { await api("/overview"); onDone(); }
+    try { await api("/health"); onDone(); }
     catch (x) { setToken(null); setErr(x instanceof Error && x.message !== "Unauthorized" ? x.message : "That token was not accepted."); }
     finally { setBusy(false); }
   };

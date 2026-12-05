@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import { ChatRequestSchema, ResponsesRequestSchema, MODES, type ChatRequest, type KeyInfo, type Mode, type XRouter } from "@agent-router/schema";
 import type { Gateway, ExecEvent, ExecRequest, ExecResult, RunHandle } from "../../service.js";
 import type { ConfigManager } from "../../config/manager.js";
+import type { HealthMonitor } from "../../backends/health.js";
 import type { Store } from "../../store/db.js";
 import type { Backend } from "../../backends/types.js";
 import type { Metrics } from "../../observability/metrics.js";
@@ -14,7 +15,7 @@ import { z } from "zod";
 
 type Env = { Variables: { key: KeyInfo | null } };
 
-export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; store: Store; backends: Map<string, Backend>; metrics: Metrics; startedAt: number }) {
+export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; health: HealthMonitor; store: Store; backends: Map<string, Backend>; metrics: Metrics; startedAt: number }) {
   const app = new Hono<Env>();
 
   app.onError((err, c) => {
@@ -28,12 +29,8 @@ export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; store: Store;
   // ---- unauthenticated ----
   app.get("/healthz", (c) => c.json({ ok: true, uptimeSec: Math.round((Date.now() - d.startedAt) / 1000) }));
   app.get("/readyz", async (c) => {
-    const cfg = d.cfg.config;
-    for (const [id, b] of d.backends) {
-      if (!cfg.backends[id]?.enabled) continue;
-      if ((await b.isAvailable()).ok) return c.json({ ready: true });
-    }
-    return c.json({ ready: false, error: "no backend available" }, 503);
+    await d.health.refresh();
+    return d.cfg.ready ? c.json({ ready: true }) : c.json({ ready: false, error: "no CLI backend is installed and logged in" }, 503);
   });
   app.get("/metrics", (c) => {
     const gauges: Record<string, number | { labels: Record<string, string>; value: number }[]> = {

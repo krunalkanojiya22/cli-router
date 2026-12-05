@@ -3,19 +3,23 @@
 Read this first. It is the current state of the project and the rules for continuing it (written for Codex; any agent can use it).
 
 ## What this is
-A **macOS desktop app (Electron)** that embeds an OpenAI-compatible gateway. Clients (Cursor, OpenAI SDK, curl) pick a virtual model; the router classifies the task and runs **Claude Code** or **Codex CLI** with a concrete model from `router.yaml`, returning OpenAI-format results. A dashboard configures routing and shows every decision. Decisions already made (do not re-ask): Electron, macOS first, tray-resident, TypeScript/Node >=22, Hono, zod, vitest, SQLite, React+Vite+Tailwind v4, **BoardUI** components, **Recharts** for charts (no Pro license), model ids only in config, read-only by default.
+A **macOS desktop app (Electron)** that embeds an OpenAI-compatible gateway. Clients (Cursor, OpenAI SDK, curl) send `model: "auto"`. A **main model** (one model on an installed CLI, chosen by the user or automatically) reads each request and delegates it to the best-fit model among everything the installed **Claude Code** and **Codex CLI** offer. Results come back in OpenAI format. A small dashboard shows CLI status, lets you pick the main model, try prompts, and see every decision.
+
+There is **no config file**. Settings live in SQLite (one JSON row) with built-in defaults; CLI install/login state and model catalogs are discovered at runtime. Decisions already made (do not re-ask): Electron, macOS first, tray-resident, TypeScript/Node >=22, Hono, zod, vitest, SQLite, React+Vite+Tailwind v4, **BoardUI** components, **Recharts** for charts (no Pro license), no model ids in code, read-only by default, one ready CLI is enough, four dashboard pages.
 
 ## Layout
 ```
-packages/schema     shared zod schemas/types
+packages/schema     shared zod schemas/types (Settings, BackendHealth, admin API shapes)
 packages/core       the gateway as a library (startGateway); src/service.ts is the request lifecycle
 apps/gateway        headless CLI: router start | doctor | keys
 apps/dashboard      React renderer (src/pages/*, BoardUI in src/components/{base,application,foundations})
 apps/desktop        Electron main (src/main.ts), preload, tray, electron-builder config
-e2e/                Playwright test that launches the real Electron app
+e2e/                Playwright tests that launch the real Electron app
 docs/               architecture, routing, backends (verified CLI flags), security
 ```
 Ports: API `127.0.0.1:8787/v1`, admin `:8788` (`/admin/api/*` + dashboard at `/`).
+
+Key files: `packages/core/src/backends/health.ts` (`HealthMonitor`: install, login, model discovery), `config/manager.ts` (`ConfigManager`: Settings + health -> runtime config, main-model resolution), `routing/engine.ts` (delegation), `store/db.ts` (SQLite, `settings` table).
 
 ## Commands
 ```
@@ -29,35 +33,41 @@ node apps/gateway/bin/router.mjs doctor [--verify]
 **Native module gotcha:** `better-sqlite3` is compiled per runtime. Tests/CLI need `npm run native:node`; the Electron app and E2E need `npm run native:electron`. `NODE_MODULE_VERSION` errors mean the wrong one is active. `npm run ci` ends on the Node build.
 
 ## State (all green as of last run)
-`npm run ci` covers the gateway, dashboard, and Electron. Backend tests cover text Responses API compatibility, key-scoped CLI session resume, and Auto conversation handoffs across backends and restarts. The desktop test covers single-model onboarding, Auto settings, API key creation, a Playground run, virtualized Decisions and Live requests tables, keyboard navigation, and theme persistence at the minimum window size.
+`npm run ci` covers the gateway, dashboard, and Electron: about 100 backend tests, 8 dashboard tests, 3 Electron E2E tests.
 
-Onboarding discovers models from the installed CLIs (`GET /admin/api/backends/:id/models`, implemented in `packages/core/src/backends/modelCatalog.ts`: `claude` via a stream-json initialize control request, `codex` via `app-server` JSON-RPC over stdio, 10 s timeout). The dashboard shows them in a ComboBox that also accepts custom IDs, and falls back to manual entry if discovery fails. Tests use `test/fixtures/fake-model-catalog.mjs`; discovery was also run by hand against the real `claude` (14 models, ~0.9 s) and `codex` (8 models, ~0.2 s); CI does not run it.
+**Autonomous setup.** `HealthMonitor` probes each CLI (installed, logged in via `claude auth status` / `codex login status`, then model discovery: `claude` through a stream-json initialize control request, `codex` through `app-server` JSON-RPC). Health re-checks every 60 s, models are cached 10 minutes. A CLI is *ready* if installed and not known to be logged out; one ready CLI is enough. If none is ready, requests return 503 `no_backend_ready` and the Setup page shows install/login hints.
+
+**Main model.** `Settings.mainModel` (`{backend,id}` or null). If the saved backend is ready it is used (custom ids allowed). Otherwise one is picked automatically (claude-code first, then codex; recommended model or first). The only virtual model is `auto`. `routing/engine.ts` `delegate()` sends the main model a planner prompt (candidates, previous model, mode, context, task) and expects `{"model":"<backend:id>"}`; invalid or failed replies keep the main model; with one eligible candidate there is no planner call. `X-Route-*` overrides and `X-Session-Id` pinning still apply. Aliases are `backend:modelId`.
+
+**Dashboard (4 pages).** Setup (`/`), Playground, Activity (Live + History tabs), Settings (General + API keys tabs). Legacy routes redirect.
+
+**Admin API.** `GET /health`, `POST /health/refresh`, `GET /backends`, `GET/PUT /settings`, `POST /routing/simulate`, `/decisions`, `/keys`, `/requests/active`, `/events` (SSE), `/workdir/check`, `/playground/run`, `/overview`.
 
 Launching the desktop app with `--background` keeps the window hidden (and hides the Dock icon on macOS); the tray stays resident and the gateway keeps serving. The E2E test covers this.
 
-Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a one-word prompt. Flags are recorded in `docs/backends.md`. All eight dashboard pages were visually checked in Electron in light and dark mode at 1000, 1180, and 1440 px. Demo onboarding was checked at 1000 px in both themes. The pass used screenshots and axe checks. There are no committed visual baselines.
+Real `claude` and `codex` were checked end to end: the main model was chosen automatically, 22 models were discovered, trivial prompts were delegated to a small model, and `router doctor --verify` answered on both CLIs. Flags are recorded in `docs/backends.md`. No committed visual baselines.
 
 ## Rules for working here
 - **UI:** use BoardUI. Install components with `npx boardui@latest add <name> --yes` (run from `apps/dashboard`); never hand-build lookalikes. Style with semantic tokens (`text-text-primary`, `bg-background-primary-default`, `border-border-button-default`, `text-body-regular`, ...), merge classes with `cx()` from `@/utils/cx`, no raw palette classes, no `dark:` colour overrides. Details: `apps/dashboard/AGENTS.md` and `.claude/skills/boardui/SKILL.md`. BoardUI's `Button`/`IconButton` use `disabled`, not `isDisabled`; React Aria form components use `isDisabled`.
 - BoardUI source in `src/components/**` is vendored and excluded from lint; the dashboard tsconfig turns off `noUncheckedIndexedAccess` for it. Don't edit it casually.
-- Never hardcode model ids in code; they live in `router.yaml`.
+- Never hardcode model ids in code; they come from CLI discovery or the user's setting.
+- Don't reintroduce a config file, rules, or per-model dashboard tables. Settings go through `SettingsSchema` and `/admin/api/settings`.
 - Adapters: args arrays only, prompt over stdin, minimal env. Don't add a shell.
 - Safety invariants have tests (workdir traversal/symlink, edit-mode gating, abort kills the child process). Keep them green.
-- The repository's sample `router.yaml` supports headless demos. Desktop first-run creates an empty model configuration with Claude Code and Codex disabled until setup, and sets the workdir to `<userData>/workspace`. Keep test and demo controls out of the desktop UI.
-- Verify changes to model execution and routing with the installed Claude Code and Codex backends. Set `ROUTER_E2E_CODEX_MODEL` to a model ID from the installed Codex catalog to run the Electron Chat flow against Codex.
+- Desktop first run creates `<userData>/workspace` as the default workdir. Keep test and demo controls out of the desktop UI. Headless demos and tests use `FakeBackend` through the `backends` gateway option.
+- Verify changes to model execution and routing with the installed Claude Code and Codex backends. Env overrides for tests and dev: `ROUTER_CLAUDE_COMMAND`, `ROUTER_CODEX_COMMAND`, `ROUTER_PORT`, `ROUTER_ADMIN_PORT`; headless: `ROUTER_DATA_DIR`, `ROUTER_ADMIN_TOKEN`, `ROUTER_WORKDIR`, `ROUTER_DASHBOARD_DIR`.
 
 ## Known gaps / next work (priority order)
 1. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
-2. Changes to `backends.*.command` / `extraArgs` apply only after restart.
-3. Dashboard bundle: main chunk ~720 kB; split vendor chunks.
-4. Optional: sort the Claude model list (aliases first, then IDs by family/version); discovery verified by hand, alias resolution is not.
+2. Dashboard bundle: main chunk ~717 kB and Settings chunk ~440 kB (Recharts via the Keys sparkline); split vendor chunks.
+3. Changes to the CLI command paths (`ROUTER_*_COMMAND`) apply only after restart.
+4. Optional: sort the Claude model list (aliases first, then IDs by family/version).
 5. Optional: start-at-login option for the tray app.
-6. Remove the Models and Virtual models tables, including their add, edit, and delete controls, from the dashboard. Keep the primary model selector and Auto routing available.
 
 ## Gotchas learned
-- `claude --model haiku` output reported a different model in the stream. Inspect actual model behavior in Decisions or use `router doctor --verify`.
-- When `extraArgs` is omitted, the Claude adapter uses `--safe-mode` on releases that advertise it in `--help`. Set `extraArgs: []` to load the user's usual Claude customizations.
+- `claude --model haiku` output reported a different model in the stream. Inspect actual model behavior in Activity or use `router doctor --verify`.
+- When `extraArgs` is omitted, the Claude adapter uses `--safe-mode` on releases that advertise it in `--help`.
 - Admin SSE uses `fetch` streaming (EventSource can't send the Authorization header).
 - macOS GUI apps don't inherit the shell PATH; `main.ts` prepends Homebrew and `~/.local/bin`.
-- Playwright E2E failed twice once with "Welcome to Agent Router" not found, then passed on rerun and in `npm run ci`; likely caused by files changing mid-run. Cause not confirmed, so check traces if it recurs.
+- Playwright E2E once failed with "Welcome to Agent Router" not found, then passed on rerun; likely files changing mid-run. Check traces if it recurs.
 - A PreToolUse hook in the author's Claude Code environment asks for facts/rollback notes before destructive shell commands and file creation; it does not apply to Codex.

@@ -56,6 +56,13 @@ export class CodexBackend implements Backend {
     return r.ok ? { ok: true, version: r.stdout.split("\n")[0] } : { ok: false, error: r.error ?? "not found" };
   }
 
+  /** `codex login status` exits 0 when logged in and non-zero otherwise. */
+  async authStatus() {
+    const r = await runOnce(this.command, ["login", "status"]);
+    if (!r.spawned || r.error === "timed out") return { loggedIn: null, error: r.error };
+    return r.ok ? { loggedIn: true } : { loggedIn: false, error: r.error };
+  }
+
   listModels(workdir: string) { return discoverModels(this.command, "codex", workdir); }
 
   async *run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent> {

@@ -59,14 +59,14 @@ export function spawnLines(o: SpawnOpts): SpawnResult {
 }
 
 /** Run `command args` to completion and return stdout (for version checks). */
-export async function runOnce(command: string, args: string[], timeoutMs = 8000): Promise<{ ok: boolean; stdout: string; error?: string }> {
+export async function runOnce(command: string, args: string[], timeoutMs = 8000): Promise<{ ok: boolean; stdout: string; error?: string; code?: number | null; spawned: boolean }> {
   const ac = new AbortController();
   const r = spawnLines({ command, args, cwd: process.cwd(), env: minimalEnv(), timeoutMs, signal: ac.signal });
   let stdout = "";
   for await (const l of r.lines) stdout += l + "\n";
   const d = await r.done;
-  if (d.spawnError) return { ok: false, stdout, error: d.spawnError };
-  if (d.timedOut) return { ok: false, stdout, error: "timed out" };
-  if (d.code !== 0) return { ok: false, stdout, error: d.stderr.trim().split("\n")[0] || `exit ${d.code}` };
-  return { ok: true, stdout: stdout.trim() };
+  if (d.spawnError) return { ok: false, stdout, error: d.spawnError, spawned: false };
+  if (d.timedOut) return { ok: false, stdout, error: "timed out", spawned: true };
+  if (d.code !== 0) return { ok: false, stdout, code: d.code, spawned: true, error: d.stderr.trim().split("\n")[0] || stdout.trim().split("\n")[0] || `exit ${d.code}` };
+  return { ok: true, stdout: stdout.trim(), code: 0, spawned: true };
 }

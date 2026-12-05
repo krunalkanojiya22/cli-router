@@ -73,6 +73,17 @@ export class ClaudeCodeBackend implements Backend {
     return r.ok ? { ok: true, version: r.stdout.split("\n")[0] } : { ok: false, error: r.error ?? "not found" };
   }
 
+  /** `claude auth status` prints JSON with a `loggedIn` flag (and exits non-zero when logged out). */
+  async authStatus() {
+    const r = await runOnce(this.command, ["auth", "status"]);
+    if (!r.spawned) return { loggedIn: null, error: r.error };
+    try {
+      const status = JSON.parse(r.stdout) as { loggedIn?: unknown };
+      if (typeof status.loggedIn === "boolean") return { loggedIn: status.loggedIn };
+    } catch { /* Older releases have no JSON status. */ }
+    return { loggedIn: null, error: r.ok ? undefined : r.error };
+  }
+
   listModels(workdir: string) { return discoverModels(this.command, "claude", workdir); }
 
   async *run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent> {

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { Simulation, Decision, ToolActivity } from "@agent-router/schema";
 import { adminApi, apiBase, getToken, isDesktop } from "@/lib/api";
@@ -17,23 +18,22 @@ import { Card, EmptyState, ErrorState, Mono, PageHeader, StatusChip } from "@/co
 type Run = { simulation?: Simulation; decisionId?: string; text: string; tools: ToolActivity[]; decision?: Decision; fallbacks: { model: string; error: string }[]; error?: string; running: boolean };
 const NONE = "__none__";
 
-export default function Chat() {
-  const cfg = useQuery({ queryKey: ["config"], queryFn: adminApi.config });
-  const [vm, setVm] = useState(""), [mode, setMode] = useState("readonly"), [workdir, setWorkdir] = useState(""), [override, setOverride] = useState(NONE);
+export default function Playground() {
+  const health = useQuery({ queryKey: ["health"], queryFn: adminApi.health });
+  const settings = useQuery({ queryKey: ["settings"], queryFn: adminApi.settings });
+  const [mode, setMode] = useState("readonly"), [workdir, setWorkdir] = useState(""), [override, setOverride] = useState(NONE);
   const [system, setSystem] = useState(""), [user, setUser] = useState(""), [stream, setStream] = useState(true);
   const [run, setRun] = useState<Run | null>(null);
   const [wdMsg, setWdMsg] = useState<string | null>(null);
   const ac = useRef<AbortController | null>(null);
 
-  const c = cfg.data?.parsed;
-  const vms = Object.keys(c?.virtual_models ?? {});
-  const models: [string, { backend: string }][] = Object.entries<{ backend: string }>(c?.models ?? {}).filter(([, model]) => model.backend !== "fake" && c?.backends[model.backend]?.enabled);
-  const vmSel = vms.includes(vm) ? vm : vms.includes("auto") ? "auto" : vms[0] ?? "";
-  const roots: string[] = c?.workdir.allowedRoots ?? [];
+  const ready = health.data?.ready ?? true;
+  const models = (health.data?.backends ?? []).filter((b) => b.ready).flatMap((b) => b.models.map((m) => ({ alias: `${b.id}:${m.id}`, backend: b.id, label: m.label })));
+  const roots = settings.data?.settings.workdir.allowedRoots ?? [];
 
   const messages = () => [...(system.trim() ? [{ role: "system", content: system }] : []), { role: "user", content: user }];
   const body = () => ({
-    virtual_model: vmSel, messages: messages(), mode, workdir: workdir || undefined,
+    virtual_model: "auto", messages: messages(), mode, workdir: workdir || undefined,
     ...(override !== NONE ? { model: override } : {}),
   });
 
@@ -63,17 +63,17 @@ export default function Chat() {
 
   const r = run?.simulation?.route;
 
-  if (cfg.isError) return <ErrorState error={cfg.error} onRetry={() => cfg.refetch()} />;
+  if (health.isError) return <ErrorState error={health.error} onRetry={() => health.refetch()} />;
   return (
     <>
-      <PageHeader title="Chat" />
+      <PageHeader title="Playground" description="Send a request and see which model the main model chose." />
+      {!ready && <p role="alert" className="rounded-2xl border border-border-button-default p-4 text-body-regular text-text-primary">No CLI is ready yet. <Link to="/" className="underline">Open Setup</Link> to install or log in to Claude Code or Codex.</p>}
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="Request">
           <div className="flex flex-col gap-4">
-            <div className="grid grid-cols-2 gap-3">
-              <Select label="Virtual model" selectedKey={vmSel || null} onSelectionChange={(k) => setVm(String(k))} triggerClassName="w-full" popoverClassName="w-(--trigger-width)">{vms.map((v) => <SelectItem key={v} id={v} textValue={v}>{v}</SelectItem>)}</Select>
-              <Select label="Override model (optional)" selectedKey={override} onSelectionChange={(k) => setOverride(String(k))} triggerClassName="w-full" popoverClassName="w-(--trigger-width)">
-                {[<SelectItem key={NONE} id={NONE} textValue="Let the router decide">Let the router decide</SelectItem>, ...models.map(([a, m]) => <SelectItem key={a} id={a} textValue={a}>{a} · {backendLabel(m.backend)}</SelectItem>)]}
+            <div className="grid gap-3">
+              <Select label="Model" selectedKey={override} onSelectionChange={(k) => setOverride(String(k))} triggerClassName="w-full" popoverClassName="w-(--trigger-width)">
+                {[<SelectItem key={NONE} id={NONE} textValue="Let the main model decide">Let the main model decide</SelectItem>, ...models.map((m) => <SelectItem key={m.alias} id={m.alias} textValue={m.label}>{m.label} · {backendLabel(m.backend)}</SelectItem>)]}
               </Select>
             </div>
             <div className="flex flex-col gap-1.5"><span className="text-body-medium text-text-primary">Mode</span>
@@ -81,14 +81,14 @@ export default function Chat() {
                 <SegmentedControlItem id="readonly">Read-only</SegmentedControlItem><SegmentedControlItem id="edit">Edit</SegmentedControlItem></SegmentedControl>
               {mode === "edit" && <p role="status" className="text-caption-1-regular text-text-secondary">Edit mode lets the agent modify files in the workdir.</p>}</div>
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-end gap-2"><Input label="Workdir" value={workdir} onChange={(v) => { setWorkdir(v); setWdMsg(null); }} onBlur={checkWd} placeholder={c?.workdir.default} className="flex-1" hint={roots.length ? `Allowed roots: ${roots.join(", ")}` : "No allowed roots configured"} />
+              <div className="flex items-end gap-2"><Input label="Workdir" value={workdir} onChange={(v) => { setWorkdir(v); setWdMsg(null); }} onBlur={checkWd} placeholder={settings.data?.settings.workdir.default} className="flex-1" hint={roots.length ? `Allowed roots: ${roots.join(", ")}` : "No allowed roots configured"} />
                 {isDesktop && <Button variant="secondary" onClick={pickDir}>Browse…</Button>}</div>
               {wdMsg && <p role="status" className="text-caption-1-regular text-text-secondary">{wdMsg}</p>}</div>
             <Textarea label="System message (optional)" value={system} onChange={setSystem} rows={2} />
             <Textarea label="User message" value={user} onChange={setUser} rows={5} />
             <Switch isSelected={stream} onChange={setStream}>Stream output</Switch>
             <div className="flex flex-wrap gap-2">
-              {run?.running ? <Button variant="danger" onClick={stop}>Stop</Button> : <Button onClick={execute} disabled={!user.trim() || !vmSel}>Send</Button>}
+              {run?.running ? <Button variant="danger" onClick={stop}>Stop</Button> : <Button onClick={execute} disabled={!user.trim() || !ready}>Send</Button>}
             </div>
           </div>
         </Card>
@@ -105,10 +105,8 @@ export default function Chat() {
           {r && run && (
             <Card title="Routing decision">
               <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-body-regular">
-                <dt className="text-text-tertiary">Profile</dt><dd>{run.simulation!.profile}</dd>
-                <dt className="text-text-tertiary">Route</dt><dd>{r.reason}</dd>
+                <dt className="text-text-tertiary">Why</dt><dd>{r.reason}</dd>
                 <dt className="text-text-tertiary">Backend / model</dt><dd>{backendLabel(run.decision?.backend ?? r.backend)} / <Mono>{run.decision?.modelId ?? r.modelId}</Mono></dd>
-                <dt className="text-text-tertiary">Classification</dt><dd>{run.simulation!.classification.type} · {run.simulation!.classification.complexity} · {run.simulation!.classification.confidence}{run.simulation!.llmClassifierUsed ? " (LLM consulted)" : ""}</dd>
                 <dt className="text-text-tertiary">Fallback chain</dt><dd>{r.fallbacks.length ? r.fallbacks.join(" → ") : "none"}</dd>
                 {run.fallbacks.length > 0 && <><dt className="text-text-tertiary">Fallbacks tried</dt><dd>{run.fallbacks.map((f) => `${f.model} (${f.error})`).join("; ")}</dd></>}
                 {run.decision && <><dt className="text-text-tertiary">Latency</dt><dd>{ms(run.decision.latencyMs)}</dd>

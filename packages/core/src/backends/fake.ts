@@ -1,7 +1,7 @@
 import type { Backend, BackendEvent, BackendRequest } from "./types.js";
 import { estimateTokens } from "../routing/features.js";
 
-export interface FakeOptions { latencyMs?: number; failRate?: number; /** force a failure: "crash" | "rate_limited" | "timeout" | "hang" */ failMode?: string }
+export interface FakeOptions { /** model ids it advertises; default model-a and model-b */ models?: string[]; loggedIn?: boolean; latencyMs?: number; failRate?: number; /** force a failure: "crash" | "rate_limited" | "timeout" | "hang" */ failMode?: string }
 
 /** Deterministic backend for tests and demo mode. Special tokens in the prompt drive behaviour:
  *  [[fail]] [[rate_limit]] [[hang]] [[slow]] [[tool]] */
@@ -12,6 +12,8 @@ export class FakeBackend implements Backend {
   setOptions(o: FakeOptions) { this.opts = o; }
 
   async isAvailable() { return { ok: true, version: "fake-1.0" }; }
+  async authStatus() { return { loggedIn: this.opts.loggedIn ?? true }; }
+  async listModels() { return (this.opts.models ?? ["model-a", "model-b"]).map((id) => ({ id, label: id })); }
 
   async *run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent> {
     const wait = (ms: number) => new Promise<void>((res, rej) => {

@@ -10,7 +10,7 @@ import { CreateKey, SecretDialog } from "./Keys";
 describe("API key creation", () => {
   it("requires a name before calling the API", async () => {
     const user = userEvent.setup();
-    render(<CreateKey open onClose={() => {}} profiles={["balanced"]} onCreated={() => {}} />);
+    render(<CreateKey open onClose={() => {}} onCreated={() => {}} />);
     await user.click(screen.getByRole("button", { name: "Create key" }));
     expect(await screen.findByText(/Give the key a name/)).toBeInTheDocument();
     expect(createKey).not.toHaveBeenCalled();
@@ -20,7 +20,7 @@ describe("API key creation", () => {
     const user = userEvent.setup();
     const onCreated = vi.fn();
     createKey.mockResolvedValue({ key: { id: "key_1", name: "ci", prefix: "sk-router-abc", createdAt: 1, lastUsedAt: null, allowedProfiles: null, rateLimitPerMin: null, canEdit: true, revoked: false }, secret: "sk-router-abcdef-SECRET" });
-    render(<CreateKey open onClose={() => {}} profiles={["balanced"]} onCreated={onCreated} />);
+    render(<CreateKey open onClose={() => {}} onCreated={onCreated} />);
     await user.type(screen.getByLabelText("Name"), "ci");
     await user.click(screen.getByRole("switch", { name: /edit mode/i }));
     await user.click(screen.getByRole("button", { name: "Create key" }));

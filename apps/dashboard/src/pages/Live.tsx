@@ -11,7 +11,7 @@ import { TableBody, TableCell, TableColumn, TableHeader, TableRow } from "@/comp
 import { TableText, VirtualizedTable } from "@/components/ui/virtualized-table";
 import { toast } from "@/components/base/toast/toast";
 import { AlertDialog, ModalTrigger } from "@/components/base/modal/modal";
-import { Card, EmptyState, ErrorState, LoadingRows, Mono, PageHeader, StatusChip } from "@/components/ui/kit";
+import { Card, EmptyState, ErrorState, LoadingRows, Mono, SectionBar, StatusChip } from "@/components/ui/kit";
 
 const STATUSES = ["all", "queued", "running", "ok", "error", "timeout", "cancelled"];
 const Clock = createContext(0);
@@ -29,7 +29,7 @@ function LiveElapsed({ createdAt }: { createdAt: number }) {
   return ms(useContext(Clock) - createdAt);
 }
 
-export default function Live() {
+export function LiveRequests() {
   const act = useQuery({ queryKey: ["active"], queryFn: adminApi.active, refetchInterval: 4000 });
   const recent = useQuery({ queryKey: ["recent"], queryFn: () => adminApi.decisions({ limit: "40" }), refetchInterval: 4000 });
   const [filter, setFilter] = useState("all");
@@ -53,7 +53,7 @@ export default function Live() {
 
   return (
     <>
-      <PageHeader title="Live requests" description="In-flight and recently finished requests."
+      <SectionBar description="In-flight and recently finished requests."
         actions={<>
           <Select aria-label="Filter by status" selectedKey={filter} onSelectionChange={(k) => setFilter(String(k))} size="sm">
             {STATUSES.map((s) => <SelectItem key={s} id={s} textValue={s}>{s === "all" ? "All statuses" : s}</SelectItem>)}
@@ -63,7 +63,7 @@ export default function Live() {
       <Card className="overflow-hidden" bodyClassName="p-0">
         {act.isError ? <ErrorState error={act.error} onRetry={() => act.refetch()} /> : recent.isLoading ? <div className="p-5"><LoadingRows /></div> : rows.length === 0 ? <EmptyState title="No requests" description="Nothing matches this filter yet." /> : (
           <LiveClock>
-            <VirtualizedTable ref={box} aria-label="Live requests" className="max-h-[70vh]">
+            <VirtualizedTable ref={box} aria-label="Live requests" className="max-h-[min(65vh,calc(100vh-15rem))]">
               <TableHeader>
                 <TableColumn isRowHeader width={92}>Status</TableColumn><TableColumn width="1fr" minWidth={110}>Route</TableColumn>
                 <TableColumn width={68}>Elapsed</TableColumn><TableColumn width="2fr" minWidth={160}>Workdir</TableColumn>
@@ -75,7 +75,7 @@ export default function Live() {
                   return (
                     <TableRow id={d.id}>
                       <TableCell><StatusChip status={d.status} /></TableCell>
-                      <TableCell><TableText>{`${d.virtualModel} → ${backendLabel(d.backend)}/${d.model ?? "?"}`}</TableText></TableCell>
+                      <TableCell><TableText>{`${backendLabel(d.backend)} / ${d.model ?? "?"}`}</TableText></TableCell>
                       <TableCell className="tabular-nums">{live ? <LiveElapsed createdAt={d.createdAt} /> : ms(d.latencyMs)}</TableCell>
                       <TableCell><span className="line-clamp-2 wrap-anywhere" title={d.workdir ?? undefined}><Mono>{d.workdir ?? "–"}</Mono></span></TableCell>
                       <TableCell><Chip variant="caption" color={d.mode === "edit" ? "orange" : "gray"}>{d.mode}</Chip></TableCell>

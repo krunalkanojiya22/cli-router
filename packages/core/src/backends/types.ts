@@ -30,9 +30,17 @@ export type BackendEvent =
 
 export interface BackendStatus { ok: boolean; version?: string; error?: string }
 
+export interface AuthStatus {
+  /** null = the CLI could not say (for example an older release without a status command). */
+  loggedIn: boolean | null;
+  error?: string;
+}
+
 export interface Backend {
   id: string;
   isAvailable(): Promise<BackendStatus>;
+  /** Whether the CLI is logged in. Optional: a backend without it is assumed ready once installed. */
+  authStatus?(): Promise<AuthStatus>;
   listModels?(workdir: string): Promise<BackendModelOption[]>;
   run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent>;
   /** Whether image parts can be forwarded. */

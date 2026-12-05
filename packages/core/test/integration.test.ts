@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ClaudeCodeBackend } from "../src/backends/claudeCode.js";
@@ -22,7 +23,7 @@ describe("OpenAI API", () => {
     expect(j.model).toBe("auto");
     expect(j.choices[0].message.content).toContain("[fake:model-a]");
     expect(j.usage.total_tokens).toBeGreaterThan(0);
-    expect(j.x_router).toMatchObject({ profile: "p", backend: "fake", model: "model-a", usage_estimated: true, fallbacks_tried: [] });
+    expect(j.x_router).toMatchObject({ profile: "auto", backend: "fake", model: "model-a", usage_estimated: true, fallbacks_tried: [] });
     expect(r.headers.get("x-router-decision-id")).toBe(j.x_router.decision_id);
     expect(r.headers.get("x-router-backend")).toBe("fake");
   });
@@ -77,7 +78,7 @@ describe("OpenAI API", () => {
 
   it("X-Route-Model override bypasses rules but must be configured", async () => {
     const t = await boot();
-    const ok: any = await (await t.post(msg("x"), { "x-route-model": "b" })).json();
+    const ok: any = await (await t.post(msg("x"), { "x-route-model": "model-b" })).json();
     expect(ok.x_router.model).toBe("model-b");
     expect((await t.post(msg("x"), { "x-route-model": "gpt-unknown" })).status).toBe(400);
     const pm: any = await (await t.post({ model: "fake/model-b", messages: [{ role: "user", content: "x" }] })).json();
@@ -86,7 +87,7 @@ describe("OpenAI API", () => {
 
   it("rejects images when the backend cannot take them", async () => {
     const be = new Map<string, Backend>([["fake", Object.assign(new FakeBackend(), { supportsImages: false })]]);
-    const t = await boot(undefined, be);
+    const t = await boot({ backends: be });
     const r = await t.post({ model: "auto", messages: [{ role: "user", content: [{ type: "text", text: "see" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }] }] });
     expect(r.status).toBe(400);
     expect(((await r.json()) as any).error.code).toBe("unsupported_content");
@@ -129,15 +130,15 @@ describe("safety", () => {
 
 describe("execution", () => {
   it("falls back before output and reports it", async () => {
-    // model a crashes once via failMode, b succeeds: use two fake backends
+    // The main model's backend crashes; the other backend serves the request.
     const flaky = new FakeBackend({ failMode: "crash" });
-    const good = new FakeBackend();
+    const good = new FakeBackend({ models: ["model-b"] });
     const be = new Map<string, Backend>([["fake", flaky], ["codex", Object.assign(good, { id: "codex" })]]);
-    const t = await boot((c) => { c.backends.codex = { enabled: true }; c.models.b.backend = "codex"; }, be);
+    const t = await boot({ backends: be, settings: { mainModel: { backend: "fake", id: "model-a" } } });
     const j: any = await (await t.post(msg("hello"))).json();
     expect(j.x_router.model).toBe("model-b");
     expect(j.x_router.backend).toBe("codex");
-    expect(j.x_router.fallbacks_tried[0].model).toBe("a");
+    expect(j.x_router.fallbacks_tried[0].model).toBe("fake:model-a");
     expect(j.x_router.fallbacks_tried[0].error).toContain("crash");
   });
 
@@ -152,13 +153,13 @@ describe("execution", () => {
   });
 
   it("504 on backend timeout", async () => {
-    const t = await boot((c) => { c.defaults.timeoutMs = 1000; c.profiles.p.default.fallbacks = []; });
+    const t = await boot({ models: ["model-a"], defaults: { timeoutMs: 1000 } });
     const r = await t.post(msg("x [[hang]]"));
     expect(r.status).toBe(504);
   });
 
   it("429 when concurrency is exhausted and nothing else can serve", async () => {
-    const t = await boot((c) => { c.backends.fake.maxConcurrency = 1; c.profiles.p.default.fallbacks = []; });
+    const t = await boot({ models: ["model-a"], limits: { maxConcurrency: 1 } });
     const slow = t.post(msg("hold [[slow]]"));
     await sleep(80);
     const r = await t.post(msg("second"));
@@ -171,7 +172,7 @@ describe("execution", () => {
     // First model emits text, then fails: error must surface, no fallback.
     class Mid extends FakeBackend { async *run(): AsyncIterable<any> { yield { type: "text_delta", text: "partial" }; yield { type: "error", kind: "crash", message: "died mid-stream" }; } }
     const be = new Map<string, Backend>([["fake", new Mid()]]);
-    const t = await boot(undefined, be);
+    const t = await boot({ backends: be });
     const r = await t.post({ ...msg("x"), stream: true });
     const body = await r.text();
     expect(body).toContain("partial");
@@ -179,7 +180,7 @@ describe("execution", () => {
     expect(body).toContain("[DONE]");
     const d = t.g.store.listDecisions().items[0]!;
     expect(d.status).toBe("error");
-    expect((t.g.store.getDecision(d.id)!.details.fallbacksTried as any[]).map((x) => x.model)).toEqual(["a"]);
+    expect((t.g.store.getDecision(d.id)!.details.fallbacksTried as any[]).map((x) => x.model)).toEqual(["fake:model-a"]);
   });
 });
 
@@ -191,26 +192,20 @@ describe("real process handling (stand-in claude CLI)", () => {
     { name: "explicit opt-out", legacy: false, extraArgs: [], expected: [] },
     { name: "explicit override", legacy: false, extraArgs: ["--disable-slash-commands"], expected: ["--disable-slash-commands"] },
   ])("uses the $name through the gateway", async ({ legacy, extraArgs, expected }) => {
-    const t = await boot((c) => {
-      let command = cli;
-      if (legacy) {
-        command = path.join(c.workdir.default, "legacy-claude.mjs");
-        const source = fs.readFileSync(cli, "utf8").replace("--safe-mode  Start without customizations", "--old-option");
-        fs.writeFileSync(command, source, { mode: 0o700 });
-      }
-      c.backends["claude-code"] = { enabled: true, command, extraArgs };
-      c.models.a.backend = "claude-code";
-    });
+    let command = cli;
+    if (legacy) {
+      command = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "legacy-claude-")), "legacy-claude.mjs");
+      fs.writeFileSync(command, fs.readFileSync(cli, "utf8").replace("--safe-mode  Start without customizations", "--old-option"), { mode: 0o700 });
+    }
+    const t = await boot({ backends: new Map<string, Backend>([["claude-code", new ClaudeCodeBackend(command, extraArgs)]]) });
     expect((await t.post(msg("ping"))).status).toBe(200);
     const argv = JSON.parse(fs.readFileSync(path.join(t.work, "child-args.json"), "utf8")) as string[];
     const guarded = ["--permission-mode", "plan", "--disallowedTools", "Edit,Write,NotebookEdit,Bash", "--no-session-persistence"];
     expect(argv.slice(argv.indexOf("--permission-mode"))).toEqual([...guarded, ...expected]);
     expect(argv).not.toContain("--bare");
   });
-  const mk = async () => {
-    const be = new Map<string, Backend>([["claude-code", new ClaudeCodeBackend(cli)]]);
-    return boot((c) => { c.backends["claude-code"] = { enabled: true, maxConcurrency: 2, queueTimeoutMs: 0 }; c.models.a.backend = "claude-code"; c.profiles.p.default.fallbacks = []; }, be);
-  };
+  const mk = async (defaults: Parameters<typeof makeGateway>[0] = {}) =>
+    boot({ backends: new Map<string, Backend>([["claude-code", new ClaudeCodeBackend(cli)]]), ...defaults });
   it("runs the adapter end to end", async () => {
     const t = await mk();
     const j: any = await (await t.post(msg("ping"))).json();
@@ -247,8 +242,7 @@ describe("real process handling (stand-in claude CLI)", () => {
     expect(alive(pid)).toBe(false);
   });
   it("timeout kills the process and returns 504", async () => {
-    const t = await boot((c) => { c.defaults.timeoutMs = 1000; c.backends["claude-code"] = { enabled: true, maxConcurrency: 2, queueTimeoutMs: 0 }; c.models.a.backend = "claude-code"; c.profiles.p.default.fallbacks = []; },
-      new Map<string, Backend>([["claude-code", new ClaudeCodeBackend(cli)]]));
+    const t = await mk({ defaults: { timeoutMs: 1000 } });
     const r = await t.post(msg("SLOW timeout"));
     expect(r.status).toBe(504);
     const pid = Number(fs.readFileSync(path.join(t.work, "child.pid"), "utf8"));
@@ -274,11 +268,11 @@ describe("ops endpoints", () => {
     expect((await fetch(t.g.apiUrl + "/readyz")).status).toBe(200);
     await t.post(msg("x"));
     const m = await (await fetch(t.g.apiUrl + "/metrics")).text();
-    expect(m).toContain('router_requests_total{backend="fake",model="a",status="ok"} 1');
+    expect(m).toContain('router_requests_total{backend="fake",model="fake:model-a",status="ok"} 1');
     expect(m).toContain("router_request_duration_seconds_bucket");
   });
   it("readyz fails with no available backend", async () => {
-    const t = await boot((c) => { c.backends.fake.enabled = false; });
+    const t = await boot({ backends: new Map<string, Backend>([["fake", new FakeBackend({ loggedIn: false })]]) });
     expect((await fetch(t.g.apiUrl + "/readyz")).status).toBe(503);
   });
 });

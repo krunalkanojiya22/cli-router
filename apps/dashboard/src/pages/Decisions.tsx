@@ -12,7 +12,7 @@ import { TableText, VirtualizedTable } from "@/components/ui/virtualized-table";
 import { Drawer, DrawerBody, DrawerHeader } from "@/components/base/drawer/drawer";
 import { Chip } from "@/components/base/badges/chip";
 import { Tabs, TabList, Tab, TabPanel } from "@/components/base/tabs/tabs";
-import { Card, EmptyState, ErrorState, LoadingRows, Mono, PageHeader, StatusChip } from "@/components/ui/kit";
+import { Card, EmptyState, ErrorState, LoadingRows, Mono, SectionBar, StatusChip } from "@/components/ui/kit";
 
 const STATUS = ["all", "ok", "error", "timeout", "cancelled", "running"];
 const RANGE: Record<string, number | undefined> = { "1h": 3.6e6, "24h": 8.64e7, "7d": 6.048e8, all: undefined };
@@ -22,7 +22,7 @@ function download(name: string, text: string, type: string) {
 }
 const csvCell = (v: unknown) => { const s = v == null ? "" : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
-export default function Decisions() {
+export function DecisionHistory() {
   const [q, setQ] = useState(""), [status, setStatus] = useState("all"), [range, setRange] = useState("24h"), [backend, setBackend] = useState("all");
   const [open, setOpen] = useState<string | null>(null);
   const query = useInfiniteQuery({
@@ -37,13 +37,13 @@ export default function Decisions() {
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
 
   const exportCsv = () => {
-    const cols = ["id", "createdAt", "keyName", "virtualModel", "profile", "backend", "model", "type", "complexity", "confidence", "mode", "status", "latencyMs", "promptTokens", "completionTokens", "costUsd", "error"] as const;
+    const cols = ["id", "createdAt", "keyName", "backend", "model", "type", "complexity", "confidence", "mode", "status", "latencyMs", "promptTokens", "completionTokens", "costUsd", "error"] as const;
     download("decisions.csv", [cols.join(","), ...items.map((d) => cols.map((c) => csvCell((d as any)[c])).join(","))].join("\n"), "text/csv");
   };
 
   return (
     <>
-      <PageHeader title="Decisions" description="Every routing decision, with the evidence behind it."
+      <SectionBar description="Every routing decision, with the evidence behind it."
         actions={<>
           <Button variant="secondary" size="small" leadingIcon={RiDownload2Line} onClick={exportCsv} disabled={!items.length}>CSV</Button>
           <Button variant="secondary" size="small" leadingIcon={RiDownload2Line} onClick={() => download("decisions.json", JSON.stringify(items, null, 2), "application/json")} disabled={!items.length}>JSON</Button>
@@ -61,7 +61,7 @@ export default function Decisions() {
               className="max-h-[min(65vh,calc(100vh-15rem))]" selectionMode="single" onRowAction={(k) => setOpen(String(k))}>
               <TableHeader>
                 <TableColumn isRowHeader minWidth={128}>Time</TableColumn><TableColumn minWidth={70}>Key</TableColumn>
-                <TableColumn minWidth={96}>Virtual model</TableColumn><TableColumn minWidth={122}>Backend / model</TableColumn>
+                <TableColumn minWidth={122}>Backend / model</TableColumn>
                 <TableColumn minWidth={88}>Type</TableColumn><TableColumn minWidth={62}>Latency</TableColumn>
                 <TableColumn minWidth={60}>Tokens</TableColumn><TableColumn minWidth={68}>Status</TableColumn>
               </TableHeader>
@@ -70,7 +70,6 @@ export default function Decisions() {
                   <TableRow id={d.id}>
                     <TableCell className="whitespace-nowrap">{when(d.createdAt)}</TableCell>
                     <TableCell><TableText>{d.keyName ?? "–"}</TableText></TableCell>
-                    <TableCell><TableText>{d.virtualModel}</TableText></TableCell>
                     <TableCell><TableText>{`${backendLabel(d.backend)} / ${d.model ?? "–"}`}</TableText></TableCell>
                     <TableCell>
                       <span className="block truncate" title={d.type ?? undefined}>{d.type ?? "–"}</span>
@@ -102,31 +101,23 @@ function DecisionDrawer({ id, onClose }: { id: string | null; onClose: () => voi
   return (
     <Drawer isOpen={!!id} onOpenChange={(o) => !o && onClose()} size="lg">
       {() => (<>
-        <DrawerHeader title={d ? `${d.virtualModel} → ${d.model ?? "?"}` : "Decision"} description={d?.id} />
+        <DrawerHeader title={d ? `${backendLabel(d.backend)} / ${d.model ?? "?"}` : "Decision"} description={d?.id} />
         <DrawerBody>
           {q.isLoading ? <LoadingRows /> : q.isError ? <ErrorState error={q.error} /> : d && (
             <Tabs>
               <TabList aria-label="Decision sections"><Tab id="route">Routing</Tab><Tab id="io">Prompt & response</Tab><Tab id="raw">Raw events</Tab></TabList>
               <TabPanel id="route" className="flex flex-col gap-5 pt-4">
-                <div className="flex flex-wrap gap-2"><StatusChip status={d.status} /><Chip variant="caption" color="cyan">{d.profile}</Chip><Chip variant="caption" color="gray">{d.mode}</Chip>
+                <div className="flex flex-wrap gap-2"><StatusChip status={d.status} /><Chip variant="caption" color="gray">{d.mode}</Chip>
                   {d.details?.memory === "native" && <Chip variant="caption" color="gray">CLI session resumed</Chip>}
                   {d.details?.memory === "handoff" && <Chip variant="caption" color="gray">Conversation handoff</Chip>}
-                  {d.details?.llmClassifierUsed && <Chip variant="caption" color="purple">Model consulted</Chip>}</div>
+                  {d.details?.llmClassifierUsed && <Chip variant="caption" color="purple">Main model consulted</Chip>}</div>
                 {d.error && <p role="alert" className="rounded-2xl bg-background-secondary-default p-3 text-body-regular text-text-primary">{d.error}</p>}
-                <Section title="Classification">
-                  <p className="text-body-regular text-text-secondary">type <b>{d.type}</b> · complexity <b>{d.complexity}</b> · confidence <b>{d.confidence}</b> · source <b>{d.details?.classification?.source}</b></p>
+                <Section title="Why this model">
                   <p className="text-body-regular text-text-secondary">{d.details?.reason}</p>
+                  <p className="text-caption-1-regular text-text-tertiary">Task looks like: {d.type} · {d.complexity}</p>
                   {d.details?.plannerUsage && <p className="text-caption-1-regular text-text-secondary">
-                    Routing pass · {num(d.details.plannerUsage.promptTokens)} in / {num(d.details.plannerUsage.completionTokens)} out · {usd(d.details.plannerUsage.costUsd)}
+                    Main model's routing call · {num(d.details.plannerUsage.promptTokens)} in / {num(d.details.plannerUsage.completionTokens)} out · {usd(d.details.plannerUsage.costUsd)}
                   </p>}
-                </Section>
-                <Section title="Rules evaluated">
-                  {!d.details?.evaluations?.length ? <p className="text-body-regular text-text-tertiary">No rules ran (override or empty profile).</p> : (
-                    <ol className="flex flex-col gap-2">{d.details.evaluations.map((e: any, i: number) => (
-                      <li key={i} className="rounded-2xl border border-border-button-default p-3">
-                        <div className="flex items-center gap-2"><Chip variant="caption" color={e.matched ? "lime" : "gray"}>{e.matched ? "matched" : "no match"}</Chip><span className="text-body-medium">{e.name}</span></div>
-                        <ul className="mt-1 text-caption-1-regular text-text-secondary">{e.checks.map((c: any, j: number) => <li key={j}>{c.pass ? "✓" : "✗"} {c.field}: {c.detail}</li>)}</ul>
-                      </li>))}</ol>)}
                 </Section>
                 <Section title="Fallbacks tried">
                   {d.details?.fallbacksTried?.length ? <ul>{d.details.fallbacksTried.map((f: any, i: number) => <li key={i} className="text-body-regular text-text-secondary"><b>{f.model}</b>: {f.error}</li>)}</ul> : <p className="text-body-regular text-text-tertiary">None.</p>}

@@ -98,24 +98,7 @@ export class Gateway {
     this.d.bus.emit({ type, decisionId, at: Date.now(), data });
   }
 
-  /** Run a labelling prompt on a cheap model. Used by the LLM classifier fallback. */
-  private async classifierCall(alias: string, prompt: string, timeoutMs: number, workdir: string): Promise<string | null> {
-    const cfg = this.d.cfg.config, m = cfg.models[alias];
-    const backend = m && this.d.backends.get(m.backend);
-    if (!m || !backend || !cfg.backends[m.backend]?.enabled) return null;
-    const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), timeoutMs);
-    let text = "";
-    try {
-      for await (const ev of backend.run({ messages: [], prompt, model: m.id, workdir, mode: "readonly", timeoutMs, env: {} }, ac.signal)) {
-        if (ev.type === "text_delta") text += ev.text;
-        if (ev.type === "error") return null;
-      }
-      return text || null;
-    } catch { return null; } finally { clearTimeout(t); }
-  }
-
-  private async planWithPrimary(
+  private async planWithMainModel(
     backendId: string, backend: Backend, model: string, prompt: string, requestSignal?: AbortSignal,
   ): Promise<{ text: string | null; usage?: Extract<BackendEvent, { type: "usage" }> }> {
     const releaseGlobal = this.global.tryAcquire();
@@ -178,6 +161,9 @@ export class Gateway {
       throw e;
     }
 
+    if (!Object.keys(cfg.models).length)
+      throw new ApiError(503, "No CLI backend is ready. Install and log in to Claude Code or Codex, then check Setup in the dashboard.", "api_error", "no_backend_ready");
+
     // Mode: header > profile > defaults. Edit needs a permitted key.
     let profileName: string;
     let override: string | null;
@@ -209,7 +195,7 @@ export class Gateway {
       const unchanged = model?.backend === previous.backend && model.id === previous.modelId && cfg.backends[previous.backend]?.enabled;
       if (unchanged) previousModel = previous.model;
       if (!unchanged && !autoSession)
-        throw new ApiError(409, "The session's original backend or model is no longer available in the configuration.", "invalid_request_error", "session_route_unavailable", "x-session-id");
+        throw new ApiError(409, "The session's original backend or model is no longer available.", "invalid_request_error", "session_route_unavailable", "x-session-id");
       const last = messages.findLast((message) => message.role === "user");
       if (!last || !contentToText(last.content).trim())
         throw E.bad("A resumed session requires a new user message.", "x-session-id", "missing_session_turn");
@@ -219,15 +205,15 @@ export class Gateway {
     const sim = await route({
       config: cfg, model: req.virtualModel, messages, mode, maxTokens: req.maxTokens,
       overrides: req.overrides, sessionModel: autoSession ? undefined : previousModel,
-      previousModel: autoSession ? previousModel : undefined, llm: (a, p, t) => this.classifierCall(a, p, t, workdir),
+      previousModel: autoSession ? previousModel : undefined,
       canRouteTo: (id, images) => {
         const backend = this.d.backends.get(id);
         return !!backend && (!images || backend.supportsImages);
       },
-      primaryPlanner: async (alias, prompt) => {
+      mainModelPlanner: async (alias, prompt) => {
         const model = cfg.models[alias]!, backend = this.d.backends.get(model.backend);
         if (!backend) return null;
-        const result = await this.planWithPrimary(model.backend, backend, model.id, prompt, req.signal);
+        const result = await this.planWithMainModel(model.backend, backend, model.id, prompt, req.signal);
         plannerUsage = result.usage;
         return result.text;
       },
@@ -251,7 +237,7 @@ export class Gateway {
     const id = "dec_" + crypto.randomBytes(8).toString("hex");
     const ac = new AbortController();
     const decision: Decision = {
-      id, createdAt: Date.now(), keyName: req.key?.name ?? (req.source === "playground" ? "Chat" : null),
+      id, createdAt: Date.now(), keyName: req.key?.name ?? (req.source === "playground" ? "Playground" : null),
       virtualModel: req.virtualModel, profile: sim.profile, backend: sim.route.backend, model: sim.route.model,
       modelId: sim.route.modelId, type: sim.classification.type, complexity: sim.classification.complexity,
       confidence: sim.classification.confidence, mode, workdir, status: "queued", latencyMs: null,

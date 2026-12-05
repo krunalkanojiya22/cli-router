@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { expandHome } from "../config/load.js";
+import { expandHome } from "../config/manager.js";
 
 export class WorkdirError extends Error {
   constructor(message: string, readonly code: "outside_allowlist" | "not_found" | "invalid") { super(message); }

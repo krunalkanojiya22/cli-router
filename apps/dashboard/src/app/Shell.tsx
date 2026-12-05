@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
-  RiDashboardLine, RiFlashlightLine, RiHistoryLine, RiRouteLine, RiCpuLine, RiTerminalBoxLine, RiKey2Line, RiSettings3Line, RiSearchLine,
+  RiCpuLine, RiKey2Line, RiPulseLine, RiSearchLine, RiSettings3Line, RiTerminalBoxLine,
 } from "@remixicon/react";
 import { ThemeToggle } from "@/components/application/theme/theme-toggle";
 import { CommandPalette, CommandPaletteItem, CommandPaletteSection } from "@/components/base/command-palette/command-palette";
@@ -10,13 +10,9 @@ import { ScrollFade, useScrollFade } from "@/components/foundations/scroll-fade/
 import { cx } from "@/utils/cx";
 
 export const NAV = [
-  { to: "/", label: "Overview", icon: RiDashboardLine },
-  { to: "/live", label: "Live requests", icon: RiFlashlightLine },
-  { to: "/decisions", label: "Decisions", icon: RiHistoryLine },
-  { to: "/rules", label: "Routing rules", icon: RiRouteLine },
-  { to: "/models", label: "Models & backends", icon: RiCpuLine },
-  { to: "/chat", label: "Chat", icon: RiTerminalBoxLine },
-  { to: "/keys", label: "API keys", icon: RiKey2Line },
+  { to: "/", label: "Setup", icon: RiCpuLine },
+  { to: "/playground", label: "Playground", icon: RiTerminalBoxLine },
+  { to: "/activity", label: "Activity", icon: RiPulseLine },
   { to: "/settings", label: "Settings", icon: RiSettings3Line },
 ] as const;
 
@@ -73,7 +69,7 @@ export function Shell() {
           {NAV.map(({ to, label, icon }) => <CommandPaletteItem key={to} id={to} icon={icon}>{label}</CommandPaletteItem>)}
         </CommandPaletteSection>
         <CommandPaletteSection title="Quick actions">
-          <CommandPaletteItem id="/keys?new=1" icon={RiKey2Line} description="Create">New API key</CommandPaletteItem>
+          <CommandPaletteItem id="/settings?tab=keys&new=1" icon={RiKey2Line} description="Create">New API key</CommandPaletteItem>
         </CommandPaletteSection>
       </CommandPalette>
     </div>

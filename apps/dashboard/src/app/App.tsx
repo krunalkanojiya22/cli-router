@@ -6,15 +6,10 @@ import { Login } from "./Login";
 import { getToken, setToken, subscribeUnauthorized, isDesktop } from "@/lib/api";
 import { LoadingRows } from "@/components/ui/kit";
 
-const Overview = lazy(() => import("@/pages/Overview"));
-const Live = lazy(() => import("@/pages/Live"));
-const Decisions = lazy(() => import("@/pages/Decisions"));
-const Rules = lazy(() => import("@/pages/Rules"));
-const Models = lazy(() => import("@/pages/Models"));
-const Chat = lazy(() => import("@/pages/Chat"));
-const Keys = lazy(() => import("@/pages/Keys"));
+const Setup = lazy(() => import("@/pages/Setup"));
+const Playground = lazy(() => import("@/pages/Playground"));
+const Activity = lazy(() => import("@/pages/Activity"));
 const Settings = lazy(() => import("@/pages/Settings"));
-const Onboarding = lazy(() => import("@/pages/Onboarding"));
 
 export function App() {
   const [authed, setAuthed] = useState(() => !!getToken());
@@ -25,17 +20,17 @@ export function App() {
     <HashRouter>
       <Suspense fallback={<div className="p-8"><LoadingRows /></div>}>
         <Routes>
-          <Route path="/onboarding" element={<Onboarding />} />
           <Route element={<Shell />}>
-            <Route index element={<Overview />} />
-            <Route path="live" element={<Live />} />
-            <Route path="decisions" element={<Decisions />} />
-            <Route path="rules" element={<Rules />} />
-            <Route path="models" element={<Models />} />
-            <Route path="chat" element={<Chat />} />
-            <Route path="playground" element={<Navigate to="/chat" replace />} />
-            <Route path="keys" element={<Keys />} />
+            <Route index element={<Setup />} />
+            <Route path="playground" element={<Playground />} />
+            <Route path="activity" element={<Activity />} />
             <Route path="settings" element={<Settings />} />
+            {/* Pages from earlier versions */}
+            <Route path="chat" element={<Navigate to="/playground" replace />} />
+            <Route path="live" element={<Navigate to="/activity" replace />} />
+            <Route path="decisions" element={<Navigate to="/activity?tab=history" replace />} />
+            <Route path="keys" element={<Navigate to="/settings?tab=keys" replace />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
         </Routes>
       </Suspense>
