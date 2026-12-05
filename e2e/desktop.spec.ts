@@ -171,23 +171,40 @@ test("choose a primary model and open the dashboard directly", async () => {
   }
 });
 
-test("background launch serves requests while hidden and quits cleanly", async () => {
+test("fresh dev launches clear the database while preserving background startup", async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ar-background-"));
   try {
     // Leave first-run setup incomplete so the next launch must still offer onboarding.
-    const first = await launchDesktop(profile, "--background");
+    const first = await launchDesktop(profile, "--background", "--fresh-db");
     try {
       const page = await first.firstWindow();
       await expect(page.getByRole("heading", { name: "Welcome to Agent Router" })).toBeVisible();
       expect(await first.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(false);
       expect((await fetch(`${apiUrl}/healthz`)).ok).toBe(true);
+      const saved = await page.evaluate(async () => {
+        const response = await fetch("/admin/api/keys", {
+          method: "POST",
+          headers: { Authorization: `Bearer ${window.agentRouter?.adminToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "temporary-dev-key" }),
+        });
+        return response.status;
+      });
+      expect(saved).toBe(201);
     } finally { await first.close(); }
     await expect(fetch(`${apiUrl}/healthz`)).rejects.toThrow();
 
-    const second = await launchDesktop(profile, "--background");
+    const second = await launchDesktop(profile, "--background", "--fresh-db");
     try {
       const page = await second.firstWindow();
       await expect(page.getByRole("heading", { name: "Welcome to Agent Router" })).toBeVisible();
+      const keys = await page.evaluate(async () => {
+        const response = await fetch("/admin/api/keys", {
+          headers: { Authorization: `Bearer ${window.agentRouter?.adminToken}` },
+        });
+        return response.json();
+      });
+      expect(keys).toEqual([]);
+      expect(fs.existsSync(path.join(profile, "data", "router.db"))).toBe(false);
       expect(await second.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(false);
       await second.evaluate(({ app }) => { app.emit("activate"); });
       await expect.poll(() => second.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(true);

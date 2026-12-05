@@ -68,7 +68,7 @@ npm install
 npm run dev
 ```
 
-`npm run dev` rebuilds the native SQLite module for Electron, builds the dashboard and opens the app.
+`npm run dev` rebuilds the native SQLite module for Electron, builds the dashboard and opens the app. Each dev launch starts with empty API keys, decisions, and conversation memory. Model settings in `router.yaml` are retained. Packaged launches keep their persistent database.
 
 On first launch, Agent Router checks for `claude` and `codex`. Choose a primary model or accept the suggestion, then open the dashboard. Auto configures candidates from the installed CLI catalogs. Create an API key later under **API keys** when connecting another client.
 

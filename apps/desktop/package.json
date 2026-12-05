@@ -8,8 +8,8 @@
   "author": "Agent Router",
   "scripts": {
     "bundle": "node build.mjs",
-    "dev": "npm run native:electron --prefix ../.. && npm run build -w @agent-router/dashboard && npm run bundle && electron .",
-    "dev:vite": "npm run bundle && ROUTER_DEV_URL=http://localhost:5173 electron .",
+    "dev": "npm run native:electron --prefix ../.. && npm run build -w @agent-router/dashboard && npm run bundle && electron . --fresh-db",
+    "dev:vite": "npm run bundle && ROUTER_DEV_URL=http://localhost:5173 electron . --fresh-db",
     "start": "electron .",
     "typecheck": "tsc --noEmit -p .",
     "build": "npm run bundle",

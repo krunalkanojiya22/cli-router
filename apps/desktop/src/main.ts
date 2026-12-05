@@ -11,6 +11,7 @@ const configPath = path.join(userData, "router.yaml");
 const tokenPath = path.join(userData, "admin-token.bin");
 const firstRunFlag = path.join(userData, ".onboarded");
 const startHidden = process.argv.includes("--background");
+const freshDevDatabase = !app.isPackaged && process.argv.includes("--fresh-db");
 const resource = (p: string) => (app.isPackaged ? path.join(process.resourcesPath, p) : path.resolve(__dirname, "../../..", p === "dashboard" ? "apps/dashboard/dist" : p));
 
 let gateway: RunningGateway | null = null;
@@ -60,7 +61,8 @@ async function boot() {
   const token = loadAdminToken();
   try {
     gateway = await startGateway({
-      configPath, dataDir: path.join(userData, "data"), adminToken: token, dashboardDir: resource("dashboard"),
+      configPath, dataDir: path.join(userData, "data"), ephemeralDatabase: freshDevDatabase,
+      adminToken: token, dashboardDir: resource("dashboard"),
       adminExtraOrigins: process.env.ROUTER_DEV_URL ? [new URL(process.env.ROUTER_DEV_URL).origin] : [],
     });
     gatewayError = null;

@@ -20,6 +20,8 @@ import { adminRoutes } from "./api/admin/routes.js";
 export interface GatewayOptions {
   configPath: string;
   dataDir: string;
+  /** Keep gateway data in memory for this process. */
+  ephemeralDatabase?: boolean;
   adminToken: string;
   log?: Logger;
   /** Extra CORS origins for the admin API (e.g. the Electron renderer's origin). */
@@ -50,7 +52,7 @@ export function buildBackends(cfg: ConfigManager): Map<string, Backend> {
 
 export async function startGateway(o: GatewayOptions): Promise<RunningGateway> {
   const log = o.log ?? jsonLogger;
-  const store = new Store(path.join(o.dataDir, "router.db"));
+  const store = new Store(o.ephemeralDatabase ? ":memory:" : path.join(o.dataDir, "router.db"));
   const cfg = new ConfigManager(o.configPath, store);
   const backends = o.backends ?? buildBackends(cfg);
   const bus = new EventBus(), metrics = new Metrics(), startedAt = Date.now();
