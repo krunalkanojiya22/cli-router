@@ -103,7 +103,7 @@ export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; health: Healt
   app.post("/v1/responses", limit, async (c) => {
     const body = await readBody(c, ResponsesRequestSchema);
     const { handle, router } = await prepare(c, {
-      virtualModel: body.model, messages: responseMessages(body), maxTokens: body.max_output_tokens ?? null,
+      virtualModel: body.model, messages: responseMessages(body), maxTokens: body.max_output_tokens ?? null, hasClientTools: !!body.tools?.length,
     });
     return respond(c, handle, body.stream, responsesFormat(body, router));
   });

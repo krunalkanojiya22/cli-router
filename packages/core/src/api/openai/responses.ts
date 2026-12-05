@@ -32,7 +32,7 @@ export function responsesFormat(body: ResponsesRequest, router: (result: ExecRes
       } : null,
       metadata: body.metadata ?? {}, max_output_tokens: body.max_output_tokens ?? null,
       store: false, background: false, previous_response_id: null, truncation: "disabled",
-      parallel_tool_calls: false, tools: [], tool_choice: body.tool_choice ?? "none",
+      parallel_tool_calls: false, tools: [], tool_choice: "none",
       temperature: null, top_p: null, text: { format: { type: "text" } },
       ...(result ? { x_router: router(result) } : {}),
     };

@@ -40,12 +40,12 @@ export const ResponsesRequestSchema = z.object({
   stream: z.boolean().optional(),
   max_output_tokens: z.number().int().positive().nullish(),
   metadata: z.record(z.string()).nullish(),
-  store: z.literal(false).optional(),
+  store: z.boolean().nullish(), // never stored; accepted so clients that send store:true still work
   background: z.literal(false).nullish(),
   previous_response_id: z.null().optional(),
   conversation: z.null().optional(),
-  tools: z.array(z.unknown()).max(0).nullish(),
-  tool_choice: z.enum(["auto", "none"]).nullish(),
+  tools: z.array(z.unknown()).nullish(), // ignored, like chat completions: the agent CLI uses its own tools
+  tool_choice: z.unknown().nullish(),
   text: z.object({ format: z.object({ type: z.literal("text") }).optional() }).nullish(),
 }).passthrough();
 export type ResponsesRequest = z.infer<typeof ResponsesRequestSchema>;

@@ -184,6 +184,14 @@ describe("Responses API", () => {
     expect((await post(url, t.secret, input("hello"), { "X-Workdir": t.dir })).status).toBe(403);
     expect((await post(url, t.secret, { model: "auto", input: [{ role: "user", content: [{ type: "input_image", image_url: "image.png" }] }] })).status).toBe(400);
     expect((await post(url, t.secret, { ...input("hello"), previous_response_id: "resp_old" })).status).toBe(400);
+    // Agent clients send these on every call. They are accepted and ignored, never stored.
+    const lenient = await post(url, t.secret, {
+      ...input("hello"), store: true, reasoning: { effort: "low" }, service_tier: "priority",
+      tools: [{ type: "function", name: "read_file", parameters: { type: "object", properties: {} } }], tool_choice: { type: "function", name: "read_file" },
+    });
+    expect(lenient.status).toBe(200);
+    expect(lenient.headers.get("x-router-warning")).toMatch(/client tools are ignored/);
+    expect(await lenient.json()).toMatchObject({ store: false, tools: [], tool_choice: "none" });
     expect((await post(url, t.secret, input("x".repeat(1024)))).status).toBe(413);
     const earlyFailure = await post(url, t.secret, { ...input("[[fail]]"), stream: true });
     expect(earlyFailure.status).toBe(502);
