@@ -7,8 +7,15 @@ export class Pool {
   constructor(readonly name: string, public max: number, public queueTimeoutMs: number) {}
   get queued() { return this.waiters.length; }
 
+  tryAcquire(): (() => void) | undefined {
+    if (this.active >= this.max) return undefined;
+    this.active++;
+    return this.releaser();
+  }
+
   acquire(signal?: AbortSignal): Promise<() => void> {
-    if (this.active < this.max) { this.active++; return Promise.resolve(this.releaser()); }
+    const release = this.tryAcquire();
+    if (release) return Promise.resolve(release);
     if (this.queueTimeoutMs <= 0) return Promise.reject(new QueueTimeoutError(this.name));
     return new Promise((resolve, reject) => {
       const w: (typeof this.waiters)[number] = { resolve, reject };

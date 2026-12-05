@@ -24,6 +24,7 @@ export async function discoverModels(command: string, kind: "claude" | "codex", 
   const options = new Map<string, BackendModelOption>();
   const add = (id: string, label?: string, description?: string, recommended?: boolean) => options.set(id, {
     id, label: label || id,
+    ...(description && { description }),
     ...(recommended && { recommended: true }),
     ...(description && ECONOMY_DESCRIPTION.test(description) && { economy: true }),
   });

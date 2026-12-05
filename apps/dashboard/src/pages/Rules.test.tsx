@@ -18,12 +18,12 @@ const parsed = {
   profiles: { balanced: { classifier: { llmFallback: false, confidenceThreshold: 0.6 }, default: { route: "fast-coder", fallbacks: [] },
     rules: [{ name: "quick edits", when: { type: ["code-edit"] }, route: "fast-coder", fallbacks: [] }] } },
 };
-const validateConfig = vi.fn();
+const saveConfig = vi.fn();
 vi.mock("@/lib/api", async (orig) => ({
   ...(await orig<typeof import("@/lib/api")>()),
   adminApi: {
     config: async () => ({ raw: RAW, parsed, file: "router.yaml", reloadError: null }),
-    history: async () => [], validateConfig: (...a: unknown[]) => validateConfig(...a), saveConfig: vi.fn(), simulate: vi.fn(), revert: vi.fn(),
+    history: async () => [], saveConfig: (...a: unknown[]) => saveConfig(...a), revert: vi.fn(),
   },
 }));
 
@@ -31,7 +31,7 @@ import Rules from "./Rules";
 const renderPage = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><MemoryRouter><Rules /></MemoryRouter></QueryClientProvider>);
 
 describe("rule editor validation", () => {
-  beforeEach(() => validateConfig.mockReset());
+  beforeEach(() => saveConfig.mockReset());
 
   it("flags an invalid regex live, next to the field", async () => {
     const user = userEvent.setup();
@@ -57,10 +57,11 @@ describe("rule editor validation", () => {
 
   it("places server validation errors next to the offending field", async () => {
     const user = userEvent.setup();
-    validateConfig.mockResolvedValue({ ok: false, issues: [{ path: "profiles.balanced.rules[0].route", message: "model alias 'ghost' is not defined under models" }] });
+    saveConfig.mockResolvedValue({ ok: false, issues: [{ path: "profiles.balanced.rules[0].route", message: "model alias 'ghost' is not defined under models" }] });
     renderPage();
     await user.type(await screen.findByLabelText("Name"), "!");
-    await user.click(await screen.findByRole("button", { name: "Validate" }));
+    await user.click(await screen.findByRole("button", { name: "Review & save" }));
+    await user.click(await screen.findByRole("button", { name: /^Save$/ }));
     const alert = await screen.findByText(/model alias 'ghost' is not defined/);
     expect(alert).toBeInTheDocument();
     expect(alert.closest("[role=alert]") ?? alert).toHaveAttribute("role", "alert");

@@ -1,4 +1,4 @@
-import type { BackendModelOption, Decision, KeyInfo, Simulation, CreateKeyInput } from "@agent-router/schema";
+import type { BackendModelOption, Decision, KeyInfo, CreateKeyInput } from "@agent-router/schema";
 
 /** In the desktop app the preload script injects the token + base URL; on the web we ask for the token. */
 declare global {
@@ -58,7 +58,6 @@ export type SaveResult = { ok: true } | { ok: false; issues: ConfigIssue[] };
 export const adminApi = {
   overview: () => api<Overview>("/overview"),
   backends: () => api<BackendInfo[]>("/backends"),
-  checkBackend: (id: string) => api<BackendInfo>(`/backends/${id}/check`, { method: "POST" }),
   detect: () => api<Record<string, { ok: boolean; version?: string; error?: string }>>("/detect"),
   backendModels: (id: string) => api<{ models: BackendModelOption[] }>(`/backends/${encodeURIComponent(id)}/models`),
   config: () => api<ConfigDoc>("/config"),
@@ -70,9 +69,6 @@ export const adminApi = {
   deleteModel: (alias: string) => api<SaveResult>(`/models/${alias}`, { method: "DELETE" }).catch(asSaveResult),
   putVirtual: (name: string, body: unknown) => api<SaveResult>(`/virtual-models/${name}`, { method: "PUT", json: body }).catch(asSaveResult),
   deleteVirtual: (name: string) => api<SaveResult>(`/virtual-models/${name}`, { method: "DELETE" }).catch(asSaveResult),
-  verifyModel: (alias: string) => api<{ ok: boolean; output?: string; error?: string }>(`/models/${alias}/verify`, { method: "POST" }),
-  simulate: (b: { profile?: string; virtual_model?: string; messages: { role: string; content: string }[]; mode?: string; draft_yaml?: string }) =>
-    api<Simulation>("/routing/simulate", { method: "POST", json: b }),
   decisions: (q: Record<string, string | undefined>) => {
     const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]);
     return api<{ items: Decision[]; nextCursor: string | null }>(`/decisions?${p}`);

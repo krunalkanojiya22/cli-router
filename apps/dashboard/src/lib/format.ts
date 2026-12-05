@@ -6,3 +6,12 @@ export const when = (t: number | null | undefined) => (t ? new Date(t).toLocaleS
 export const ago = (t: number) => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : s < 86400 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
 export const uptime = (s: number) => (s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m` : `${Math.floor(s / 86400)}d`);
 export const copy = async (text: string) => { try { await navigator.clipboard.writeText(text); return true; } catch { return false; } };
+
+export function backendLabel(id: string | null | undefined) {
+  switch (id) {
+    case "claude-code": return "Claude Code";
+    case "codex": return "Codex";
+    case "fake": return "Local";
+    default: return id ?? "–";
+  }
+}

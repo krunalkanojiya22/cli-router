@@ -5,6 +5,9 @@ import { discoverModels } from "./modelCatalog.js";
 export function buildCodexArgs(req: BackendRequest, extra: string[] = []): string[] {
   const args = ["exec", "--json", "--skip-git-repo-check", "-C", req.workdir, "-m", req.model,
     "-s", req.mode === "edit" ? "workspace-write" : "read-only"];
+  if (req.routeOnly) return [...args, "--ephemeral", "--ignore-user-config", "--ignore-rules",
+    "--disable", "shell_tool", "--disable", "unified_exec", "-c", 'web_search="disabled"',
+    "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-"];
   if (!req.sessionId && !req.persistSession) args.push("--ephemeral");
   args.push(...extra);
   if (req.sessionId) args.push("resume", req.sessionId);

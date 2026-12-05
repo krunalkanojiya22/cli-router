@@ -8,7 +8,7 @@ import YAML from "yaml";
 const ports = { port: 18787, adminPort: 18788 };
 const apiUrl = `http://127.0.0.1:${ports.port}`;
 
-function launchDesktop(profile: string, ...args: string[]) {
+function seedProfile(profile: string, codexModel?: string) {
   const configPath = path.join(profile, "router.yaml");
   if (!fs.existsSync(configPath)) {
     const workdir = path.join(profile, "workspace");
@@ -16,8 +16,17 @@ function launchDesktop(profile: string, ...args: string[]) {
     const config = YAML.parse(fs.readFileSync("router.yaml", "utf8"));
     config.server = { ...config.server, ...ports };
     config.workdir = { default: workdir, allowedRoots: [workdir] };
+    if (codexModel) {
+      config.backends.fake.enabled = false;
+      config.backends.codex.enabled = true;
+      for (const alias of Object.keys(config.models)) config.models[alias] = { backend: "codex", id: codexModel };
+    }
     fs.writeFileSync(configPath, YAML.stringify(config));
   }
+}
+
+function launchDesktop(profile: string, ...args: string[]) {
+  seedProfile(profile);
   return electron.launch({
     executablePath: path.resolve("node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"),
     args: [path.resolve("apps/desktop"), `--user-data-dir=${profile}`, ...args],
@@ -25,9 +34,11 @@ function launchDesktop(profile: string, ...args: string[]) {
   });
 }
 
-// Full desktop flow on the fake backend: onboarding → create key → playground run → decision in history.
-test("onboarding → key → playground run → decision appears in history", async () => {
+test("API key, chat, and decision history in the desktop app", async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ar-e2e-"));
+  const realCodex = process.env.ROUTER_E2E_CODEX_MODEL;
+  seedProfile(profile, realCodex);
+  fs.writeFileSync(path.join(profile, ".onboarded"), "1");
   const app = await launchDesktop(profile);
   const page = await app.firstWindow();
   const titleBarHeight = await app.evaluate(({ BrowserWindow }) => {
@@ -44,22 +55,15 @@ test("onboarding → key → playground run → decision appears in history", as
 
   // The desktop app injects the token: there is no login screen.
   await expect(page.getByLabel("Admin token")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Welcome to Agent Router" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect(page.locator("html")).toHaveClass(/\bdark\b/);
-
-  // 1. Detect → demo mode
-  await page.getByRole("button", { name: "Use demo mode" }).click();
-  // 2. Models
-  await page.getByRole("button", { name: "Save & continue" }).click();
-  // 3. First key — secret shown once
-  await page.getByLabel("Key name").fill("e2e-key");
+  await page.getByRole("link", { name: /API keys/i }).click();
   await page.getByRole("button", { name: "Create key" }).click();
+  await page.getByRole("textbox", { name: "Name", exact: true }).fill("e2e-key");
+  await page.getByRole("button", { name: "Create key" }).last().click();
   const secret = await page.getByTestId("secret").innerText();
   expect(secret).toMatch(/^sk-router-/);
   await page.getByRole("button", { name: "I’ve saved it" }).click();
-  // 4. Try it
-  await expect(page.getByText(`curl ${apiUrl}/v1/chat/completions`).first()).toBeVisible();
-  await page.getByRole("button", { name: "Open dashboard" }).click();
 
   const theme = page.getByRole("switch", { name: "Dark mode" });
   await expect(theme).toBeChecked();
@@ -71,7 +75,7 @@ test("onboarding → key → playground run → decision appears in history", as
   await expect(theme).toBeChecked();
 
   // The key really works against the OpenAI endpoint
-  const r = await fetch(`${apiUrl}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ model: "auto", messages: [{ role: "user", content: "ping from e2e curl" }] }) });
+  const r = await fetch(`${apiUrl}/v1/chat/completions`, { method: "POST", headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" }, body: JSON.stringify({ model: "auto", messages: [{ role: "user", content: "Reply with just the word READY." }] }) });
   expect(r.status).toBe(200);
 
   await page.getByRole("link", { name: "Models & backends" }).click();
@@ -82,17 +86,18 @@ test("onboarding → key → playground run → decision appears in history", as
   await expect(page.getByText("Auto routing updated")).toBeVisible();
   expect(YAML.parse(fs.readFileSync(path.join(profile, "router.yaml"), "utf8")).profiles.balanced.economy).toBeUndefined();
 
-  // Playground run through the real pipeline
-  await page.getByRole("link", { name: "Playground" }).click();
-  await page.getByLabel("User message").fill("e2e playground hello");
-  await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("[fake:").first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByRole("button", { name: /Verify|Run check/ })).toHaveCount(0);
+  await page.getByRole("link", { name: "Chat" }).click();
+  await page.getByLabel("User message").fill("Reply with just the word Juniper.");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.locator("pre[aria-live=polite]")).toContainText(/Juniper/i, { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /Dry run|Simulate/ })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Routing decision" })).toBeVisible();
 
   // History shows it
   const history = page.waitForResponse((res) => res.url().includes("/admin/api/decisions?") && new URL(res.url()).searchParams.get("limit") === "50");
   await page.getByRole("link", { name: "Decisions" }).click();
-  await expect(page.getByRole("row").filter({ hasText: "playground" }).first()).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "Chat" }).first()).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "e2e-key" }).first()).toBeVisible();
   const { items } = await (await history).json() as { items: Decision[] };
   await test.step("virtualized history and live requests", () => checkVirtualTables(page, items[0]!));
@@ -121,7 +126,7 @@ test("onboarding → key → playground run → decision appears in history", as
   await app.close();
 });
 
-test("choose discovered and custom model IDs during onboarding", async () => {
+test("choose a primary model and open the dashboard directly", async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "ar-model-picker-"));
   const app = await launchDesktop(profile);
   try {
@@ -138,7 +143,7 @@ test("choose discovered and custom model IDs during onboarding", async () => {
       ] },
     }));
     await page.reload();
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await expect(page.getByRole("button", { name: /demo/i })).toHaveCount(0);
     const primary = page.getByRole("combobox", { name: "Primary model ID" });
     await expect(page.getByText("Suggested model: Fixture Claude")).toBeVisible();
     await primary.press("ArrowDown");
@@ -146,24 +151,20 @@ test("choose discovered and custom model IDs during onboarding", async () => {
     await expect(primary).toHaveValue("fixture-claude");
 
     await page.getByRole("button", { name: /Backend/ }).click();
-    await page.getByRole("option", { name: "codex", exact: true }).click();
+    await page.getByRole("option", { name: "Codex", exact: true }).click();
     await expect(primary).toHaveValue("");
     await expect(page.getByText("Suggested model: Fixture Codex")).toBeVisible();
-    await expect(page.getByText(/Auto will use Fixture Small/)).toBeVisible();
-    await page.getByRole("button", { name: "Save & continue" }).click();
-    await expect(page.getByRole("heading", { name: "Create your first API key" })).toBeVisible();
-    const settings = () => YAML.parse(fs.readFileSync(path.join(profile, "router.yaml"), "utf8"));
-    expect(settings().models.primary).toEqual({ backend: "codex", id: "fixture-codex" });
-    expect(settings().models["auto-economy"]).toEqual({ backend: "codex", id: "fixture-small" });
-    expect(settings().profiles.balanced.economy).toBe("auto-economy");
-
-    await page.getByRole("button", { name: "Back" }).click();
     await primary.fill("custom-primary");
-    await page.getByRole("button", { name: "Save & continue" }).click();
-    await expect(page.getByRole("heading", { name: "Create your first API key" })).toBeVisible();
-    expect(settings().models.primary).toEqual({ backend: "codex", id: "custom-primary" });
-    expect(settings().profiles.balanced.default.route).toBe("primary");
-    expect(settings().profiles.balanced.economy).toBeUndefined();
+    await page.getByRole("button", { name: "Save & open dashboard" }).click();
+    await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
+    const settings = YAML.parse(fs.readFileSync(path.join(profile, "router.yaml"), "utf8"));
+    expect(settings.models.primary).toEqual({ backend: "codex", id: "custom-primary" });
+    expect(settings.models["auto-codex-economy"]).toMatchObject({ backend: "codex", id: "fixture-small" });
+    expect(settings.models["auto-claude-code-recommended"]).toMatchObject({ backend: "claude-code", id: "fixture-claude" });
+    expect(settings.backends["claude-code"].enabled).toBe(true);
+    expect(settings.profiles.balanced).toMatchObject({ autoRouting: "primary", economy: "auto-codex-economy", default: { route: "primary" } });
+    await page.getByRole("link", { name: "Models & backends" }).click();
+    await expect(page.getByRole("switch", { name: "Let the primary model choose" })).toBeChecked();
   } finally {
     await app.close();
     fs.rmSync(profile, { recursive: true, force: true });

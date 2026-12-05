@@ -7,6 +7,8 @@ const READONLY_DENY = ["Edit", "Write", "NotebookEdit", "Bash"];
 
 export function buildClaudeArgs(req: BackendRequest, extra: string[] = []): string[] {
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", req.model];
+  if (req.routeOnly) return [...args, "--permission-mode", "plan", "--tools", "", "--strict-mcp-config",
+    "--setting-sources", "", "--no-session-persistence", ...extra];
   if (req.mode === "edit") args.push("--permission-mode", "acceptEdits");
   else args.push("--permission-mode", "plan", "--disallowedTools", READONLY_DENY.join(","));
   if (req.sessionId) args.push("--resume", req.sessionId);
@@ -59,8 +61,7 @@ export class ClaudeCodeBackend implements Backend {
   private detectedExtraArgs?: Promise<string[]>;
   constructor(private command = "claude", private extraArgs?: string[]) {}
 
-  private resolveExtraArgs() {
-    if (this.extraArgs !== undefined) return this.extraArgs;
+  private detectSafeMode() {
     // Probe once per configured command. Older releases can continue without the flag.
     return this.detectedExtraArgs ??= runOnce(this.command, ["--help"]).then((r) =>
       r.ok && /^\s*--safe-mode(?:\s|$)/m.test(r.stdout) ? ["--safe-mode"] : [],
@@ -75,7 +76,7 @@ export class ClaudeCodeBackend implements Backend {
   listModels(workdir: string) { return discoverModels(this.command, "claude", workdir); }
 
   async *run(req: BackendRequest, signal: AbortSignal): AsyncIterable<BackendEvent> {
-    const extraArgs = await this.resolveExtraArgs();
+    const extraArgs = req.routeOnly ? await this.detectSafeMode() : this.extraArgs ?? await this.detectSafeMode();
     if (signal.aborted) {
       yield { type: "error", kind: "aborted", message: "aborted" };
       return;

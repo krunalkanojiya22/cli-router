@@ -2,8 +2,8 @@ import { useMemo, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { RiDownload2Line } from "@remixicon/react";
 import type { Decision } from "@agent-router/schema";
-import { adminApi, gatewayUrl } from "@/lib/api";
-import { copy, ms, num, usd, when } from "@/lib/format";
+import { adminApi } from "@/lib/api";
+import { backendLabel, ms, num, usd, when } from "@/lib/format";
 import { Button } from "@/components/base/buttons/button";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { Select, SelectItem } from "@/components/base/select/select";
@@ -12,7 +12,6 @@ import { TableText, VirtualizedTable } from "@/components/ui/virtualized-table";
 import { Drawer, DrawerBody, DrawerHeader } from "@/components/base/drawer/drawer";
 import { Chip } from "@/components/base/badges/chip";
 import { Tabs, TabList, Tab, TabPanel } from "@/components/base/tabs/tabs";
-import { toast } from "@/components/base/toast/toast";
 import { Card, EmptyState, ErrorState, LoadingRows, Mono, PageHeader, StatusChip } from "@/components/ui/kit";
 
 const STATUS = ["all", "ok", "error", "timeout", "cancelled", "running"];
@@ -53,7 +52,7 @@ export default function Decisions() {
         <div className="flex flex-wrap items-end gap-3 p-4">
           <SearchField aria-label="Search decisions" placeholder="Search prompt, model, key…" value={q} onChange={setQ} className="w-72" />
           <Select aria-label="Status" selectedKey={status} onSelectionChange={(k) => setStatus(String(k))} size="sm">{STATUS.map((s) => <SelectItem key={s} id={s} textValue={s}>{s === "all" ? "Any status" : s}</SelectItem>)}</Select>
-          <Select aria-label="Backend" selectedKey={backend} onSelectionChange={(k) => setBackend(String(k))} size="sm">{["all", "claude-code", "codex", "fake"].map((s) => <SelectItem key={s} id={s} textValue={s}>{s === "all" ? "Any backend" : s}</SelectItem>)}</Select>
+          <Select aria-label="Backend" selectedKey={backend} onSelectionChange={(k) => setBackend(String(k))} size="sm">{["all", "claude-code", "codex"].map((s) => <SelectItem key={s} id={s} textValue={s === "all" ? "Any backend" : backendLabel(s)}>{s === "all" ? "Any backend" : backendLabel(s)}</SelectItem>)}</Select>
           <Select aria-label="Time range" selectedKey={range} onSelectionChange={(k) => setRange(String(k))} size="sm">{Object.keys(RANGE).map((s) => <SelectItem key={s} id={s} textValue={s}>{s === "all" ? "All time" : `Last ${s}`}</SelectItem>)}</Select>
         </div>
         {query.isError ? <ErrorState error={query.error} onRetry={() => query.refetch()} /> : query.isLoading ? <div className="p-5"><LoadingRows rows={6} /></div> : !items.length ? <EmptyState title="No decisions match" description="Adjust the filters or send a request." /> : (
@@ -72,7 +71,7 @@ export default function Decisions() {
                     <TableCell className="whitespace-nowrap">{when(d.createdAt)}</TableCell>
                     <TableCell><TableText>{d.keyName ?? "–"}</TableText></TableCell>
                     <TableCell><TableText>{d.virtualModel}</TableText></TableCell>
-                    <TableCell><TableText>{`${d.backend ?? "–"} / ${d.model ?? "–"}`}</TableText></TableCell>
+                    <TableCell><TableText>{`${backendLabel(d.backend)} / ${d.model ?? "–"}`}</TableText></TableCell>
                     <TableCell>
                       <span className="block truncate" title={d.type ?? undefined}>{d.type ?? "–"}</span>
                       <span className="block truncate text-text-secondary" title={d.complexity ?? undefined}>{d.complexity ?? "–"}</span>
@@ -100,7 +99,6 @@ function DecisionDrawer({ id, onClose }: { id: string | null; onClose: () => voi
   const q = useQuery({ queryKey: ["decision", id], queryFn: () => adminApi.decision(id!), enabled: !!id });
   const [redact, setRedact] = useState(true);
   const d = q.data as (Decision & { details?: any }) | undefined;
-  const curl = d && `curl ${gatewayUrl()}/v1/chat/completions \\\n  -H "Authorization: Bearer $ROUTER_API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -H "X-Mode: ${d.mode}" \\\n  -d '${JSON.stringify({ model: d.virtualModel, messages: [{ role: "user", content: d.details?.promptPreview ?? "" }] }).replace(/'/g, "'\\''")}'`;
   return (
     <Drawer isOpen={!!id} onOpenChange={(o) => !o && onClose()} size="lg">
       {() => (<>
@@ -113,11 +111,14 @@ function DecisionDrawer({ id, onClose }: { id: string | null; onClose: () => voi
                 <div className="flex flex-wrap gap-2"><StatusChip status={d.status} /><Chip variant="caption" color="cyan">{d.profile}</Chip><Chip variant="caption" color="gray">{d.mode}</Chip>
                   {d.details?.memory === "native" && <Chip variant="caption" color="gray">CLI session resumed</Chip>}
                   {d.details?.memory === "handoff" && <Chip variant="caption" color="gray">Conversation handoff</Chip>}
-                  {d.details?.llmClassifierUsed && <Chip variant="caption" color="purple">LLM classifier used</Chip>}</div>
+                  {d.details?.llmClassifierUsed && <Chip variant="caption" color="purple">Model consulted</Chip>}</div>
                 {d.error && <p role="alert" className="rounded-2xl bg-background-secondary-default p-3 text-body-regular text-text-primary">{d.error}</p>}
                 <Section title="Classification">
                   <p className="text-body-regular text-text-secondary">type <b>{d.type}</b> · complexity <b>{d.complexity}</b> · confidence <b>{d.confidence}</b> · source <b>{d.details?.classification?.source}</b></p>
                   <p className="text-body-regular text-text-secondary">{d.details?.reason}</p>
+                  {d.details?.plannerUsage && <p className="text-caption-1-regular text-text-secondary">
+                    Routing pass · {num(d.details.plannerUsage.promptTokens)} in / {num(d.details.plannerUsage.completionTokens)} out · {usd(d.details.plannerUsage.costUsd)}
+                  </p>}
                 </Section>
                 <Section title="Rules evaluated">
                   {!d.details?.evaluations?.length ? <p className="text-body-regular text-text-tertiary">No rules ran (override or empty profile).</p> : (
@@ -138,7 +139,6 @@ function DecisionDrawer({ id, onClose }: { id: string | null; onClose: () => voi
                 <Button variant="secondary" size="small" onClick={() => setRedact((r) => !r)}>{redact ? "Show contents" : "Redact contents"}</Button>
                 <Section title="Prompt (preview)"><Pre>{redact ? "[hidden — press “Show contents”]" : d.details?.promptPreview ?? ""}</Pre></Section>
                 <Section title="Response (preview)"><Pre>{redact ? "[hidden]" : d.details?.responsePreview ?? ""}</Pre></Section>
-                <Button variant="secondary" size="small" onClick={async () => toast((await copy(curl ?? "")) ? "cURL copied" : "Copy failed")}>Copy cURL replay</Button>
               </TabPanel>
               <TabPanel id="raw" className="pt-4"><Pre>{JSON.stringify(d.details?.rawEvents ?? [], null, 2)}</Pre></TabPanel>
             </Tabs>)}

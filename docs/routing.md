@@ -11,9 +11,13 @@ Pipeline (`packages/core/src/routing/engine.ts`):
 7. **Execute** along `[route, ...fallbacks]`. Fallback happens on unavailable / rate-limited / crash / timeout **before any output was streamed** and, in edit mode, before any tool ran. After streaming starts the error is surfaced; the model is never swapped silently. If every candidate is saturated the client gets 429.
 8. **Record**: features, classification, every rule evaluated (with per-condition reasons), route, fallbacks tried, latency, tokens, cost.
 
-Heuristics are intentionally simple and transparent. Use **Routing rules → Test this rule** (or `POST /admin/api/routing/simulate`) to see why a prompt went where it did.
+Open **Decisions** after a request to see the selected route and its reason.
 
-Choose Primary and Economy in **Models & backends → Auto routing**. Use an economy alias whose billing or quota behavior suits your setup. Auto uses local rules and heuristics without a separate classifier request. Add explicit routing rules for tasks such as SEO or video work when a configured backend has the relevant tools.
+Choose Primary and Economy in **Models & backends → Auto routing**. Use an economy alias whose billing or quota behavior suits your setup. Rules mode uses local rules and heuristics without a separate classifier request. Add explicit routing rules for tasks such as SEO or video work when a configured backend has the relevant tools.
+
+Enable **Let the primary model choose** (or set `autoRouting: primary` on the profile) to have the primary select a model directly for live `auto` requests. The candidate list comes from the profile's default route, fallbacks, economy alias, and rule routes. In this mode the rule conditions do not choose the model. The planner receives the current task, short conversation context, and model descriptions from configuration. The gateway validates its choice against the list of enabled, distinct candidates. Preview uses the primary without spending tokens. Sessions, permissions, and explicit overrides continue to apply.
+
+Primary selection adds one model call when multiple eligible models exist, then runs the task on the selected model. Decisions shows routing-pass usage separately when the CLI reports it. If planning fails, the primary handles the task. The primary can consider cost and capabilities when choosing, but the CLI catalogs provide descriptions rather than live billing rates or integrations for tasks such as video editing.
 
 For an `auto` conversation, reuse the same `X-Session-Id` and API key. The router reuses the native session for the same backend and concrete model. When the route changes, it sends the opening request and recent conversation excerpts, including recorded tool activity, in a handoff of about 12,000 characters. This handoff is assembled locally. Older turns remain in SQLite for the retention period. Auto sessions created by older versions start accumulating portable history on the next successful turn.
 

@@ -4,6 +4,7 @@ import { ModeSchema } from "./routing.js";
 export interface BackendModelOption {
   id: string;
   label: string;
+  description?: string;
   recommended?: boolean;
   economy?: boolean;
 }

@@ -45,10 +45,17 @@ async function boot() {
     // Start with a workspace folder that is guaranteed to exist. Users add real project folders in Settings.
     const ws = path.join(userData, "workspace");
     fs.mkdirSync(ws, { recursive: true });
-    const doc = YAML.parseDocument(fs.readFileSync(resource("router.yaml"), "utf8"));
-    doc.setIn(["workdir", "default"], ws);
-    doc.setIn(["workdir", "allowedRoots"], doc.createNode([ws]));
-    fs.writeFileSync(configPath, doc.toString(), { mode: 0o600 });
+    const sample = YAML.parse(fs.readFileSync(resource("router.yaml"), "utf8"));
+    const config = {
+      ...sample,
+      workdir: { default: ws, allowedRoots: [ws] },
+      backends: {
+        "claude-code": { ...sample.backends["claude-code"], enabled: false },
+        codex: { ...sample.backends.codex, enabled: false },
+      },
+      models: {}, virtual_models: {}, profiles: {},
+    };
+    fs.writeFileSync(configPath, YAML.stringify(config), { mode: 0o600 });
   }
   const token = loadAdminToken();
   try {

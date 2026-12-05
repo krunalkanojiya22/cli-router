@@ -43,7 +43,8 @@ Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a 
 - Never hardcode model ids in code; they live in `router.yaml`.
 - Adapters: args arrays only, prompt over stdin, minimal env. Don't add a shell.
 - Safety invariants have tests (workdir traversal/symlink, edit-mode gating, abort kills the child process). Keep them green.
-- The sample `router.yaml` runs on the fake backend (demo mode). Desktop first-run copies it and sets the workdir to `<userData>/workspace`.
+- The repository's sample `router.yaml` supports headless demos. Desktop first-run creates an empty model configuration with Claude Code and Codex disabled until setup, and sets the workdir to `<userData>/workspace`. Keep test and demo controls out of the desktop UI.
+- Verify changes to model execution and routing with the installed Claude Code and Codex backends. Set `ROUTER_E2E_CODEX_MODEL` to a model ID from the installed Codex catalog to run the Electron Chat flow against Codex.
 
 ## Known gaps / next work (priority order)
 1. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
@@ -53,7 +54,7 @@ Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a 
 5. Optional: start-at-login option for the tray app.
 
 ## Gotchas learned
-- `claude --model haiku` output reported a different model in the stream; verify ids with the dashboard's Verify button or `router doctor --verify`.
+- `claude --model haiku` output reported a different model in the stream. Inspect actual model behavior in Decisions or use `router doctor --verify`.
 - When `extraArgs` is omitted, the Claude adapter uses `--safe-mode` on releases that advertise it in `--help`. Set `extraArgs: []` to load the user's usual Claude customizations.
 - Admin SSE uses `fetch` streaming (EventSource can't send the Authorization header).
 - macOS GUI apps don't inherit the shell PATH; `main.ts` prepends Homebrew and `~/.local/bin`.

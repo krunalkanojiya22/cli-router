@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type {
   ChatMessage, Decision, KeyInfo, LifecycleEvent, Mode, RouterConfig, Simulation, ToolActivity,
 } from "@agent-router/schema";
@@ -28,6 +31,7 @@ export interface ExecRequest {
   sessionId?: string;
   maxTokens?: number | null;
   hasClientTools?: boolean;
+  signal?: AbortSignal;
   source: "api" | "playground";
 }
 
@@ -111,6 +115,42 @@ export class Gateway {
     } catch { return null; } finally { clearTimeout(t); }
   }
 
+  private async planWithPrimary(
+    backendId: string, backend: Backend, model: string, prompt: string, requestSignal?: AbortSignal,
+  ): Promise<{ text: string | null; usage?: Extract<BackendEvent, { type: "usage" }> }> {
+    const releaseGlobal = this.global.tryAcquire();
+    if (!releaseGlobal) return { text: null };
+    const releaseBackend = this.pools.get(backendId)?.tryAcquire();
+    if (!releaseBackend) { releaseGlobal(); return { text: null }; }
+    const abort = new AbortController();
+    const timeoutMs = 15_000;
+    const signals = [abort.signal, AbortSignal.timeout(timeoutMs)];
+    if (requestSignal) signals.push(requestSignal);
+    const signal = AbortSignal.any(signals);
+    let workdir: string | undefined, text = "", completed = false;
+    let usage: Extract<BackendEvent, { type: "usage" }> | undefined;
+    try {
+      if (signal.aborted) return { text: null };
+      workdir = fs.mkdtempSync(path.join(os.tmpdir(), "router-plan-"));
+      for await (const event of backend.run({
+        messages: [], prompt, workdir, model, mode: "readonly", timeoutMs, env: {}, routeOnly: true,
+      }, signal)) {
+        if (event.type === "text_delta") text += event.text;
+        if (event.type === "usage") usage = event;
+        if (event.type === "final") { completed = true; text = event.text || text; }
+        if (event.type === "tool" || event.type === "error" || text.length > 1_000) abort.abort();
+      }
+      return { text: completed && !signal.aborted ? text : null, usage };
+    } catch {
+      return { text: null, usage };
+    } finally {
+      abort.abort();
+      releaseBackend();
+      releaseGlobal();
+      if (workdir) fs.rmSync(workdir, { recursive: true, force: true });
+    }
+  }
+
   /** Validate, authorize, route. Throws ApiError for anything that should be a 4xx before execution starts. */
   async prepare(req: ExecRequest): Promise<RunHandle> {
     this.checkRate(req.key);
@@ -175,11 +215,31 @@ export class Gateway {
         throw E.bad("A resumed session requires a new user message.", "x-session-id", "missing_session_turn");
       messages = [...messages.filter((message) => message.role === "system" || message.role === "developer"), last];
     }
+    let plannerUsage: Extract<BackendEvent, { type: "usage" }> | undefined;
     const sim = await route({
       config: cfg, model: req.virtualModel, messages, mode, maxTokens: req.maxTokens,
       overrides: req.overrides, sessionModel: autoSession ? undefined : previousModel,
       previousModel: autoSession ? previousModel : undefined, llm: (a, p, t) => this.classifierCall(a, p, t, workdir),
+      canRouteTo: (id, images) => {
+        const backend = this.d.backends.get(id);
+        return !!backend && (!images || backend.supportsImages);
+      },
+      primaryPlanner: async (alias, prompt) => {
+        const model = cfg.models[alias]!, backend = this.d.backends.get(model.backend);
+        if (!backend) return null;
+        const result = await this.planWithPrimary(model.backend, backend, model.id, prompt, req.signal);
+        plannerUsage = result.usage;
+        return result.text;
+      },
+      plannerContext: autoSession && previous && session ? () => {
+        const turn = this.d.store.conversationContext(session.keyId, session.id).at(-1);
+        return turn ? JSON.stringify({
+          user: turn.messages.findLast((message) => message.role === "user")?.text.slice(0, 400),
+          reply: turn.reply.slice(0, 800),
+        }) : "";
+      } : undefined,
     });
+    if (req.signal?.aborted) throw new ApiError(503, "Request cancelled", "api_error", "cancelled");
 
     const chain = [...new Set([sim.route.model, ...sim.route.fallbacks])];
     if (sim.features.images > 0) {
@@ -191,14 +251,14 @@ export class Gateway {
     const id = "dec_" + crypto.randomBytes(8).toString("hex");
     const ac = new AbortController();
     const decision: Decision = {
-      id, createdAt: Date.now(), keyName: req.key?.name ?? (req.source === "playground" ? "playground" : null),
+      id, createdAt: Date.now(), keyName: req.key?.name ?? (req.source === "playground" ? "Chat" : null),
       virtualModel: req.virtualModel, profile: sim.profile, backend: sim.route.backend, model: sim.route.model,
       modelId: sim.route.modelId, type: sim.classification.type, complexity: sim.classification.complexity,
       confidence: sim.classification.confidence, mode, workdir, status: "queued", latencyMs: null,
       promptTokens: null, completionTokens: null, usageEstimated: true, costUsd: null, error: null,
       details: {
         features: sim.features, classification: sim.classification, evaluations: sim.evaluations,
-        llmClassifierUsed: sim.llmClassifierUsed, reason: sim.route.reason, fallbacks: sim.route.fallbacks,
+        llmClassifierUsed: sim.llmClassifierUsed, plannerUsage, reason: sim.route.reason, fallbacks: sim.route.fallbacks,
         promptPreview: previewOf(messages, cfg.logging.redactPrompts),
       },
     };

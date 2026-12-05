@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import YAML from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import { startGateway } from "../src/gateway.js";
 import { FakeBackend } from "../src/backends/fake.js";
-import type { Backend, BackendRequest } from "../src/backends/types.js";
+import type { Backend, BackendEvent, BackendRequest } from "../src/backends/types.js";
 import { ADMIN, makeGateway, msg } from "./helpers.js";
 
 const cleanup: (() => Promise<void>)[] = [];
@@ -30,6 +31,53 @@ class RecordingBackend extends FakeBackend {
     return super.run(req, signal);
   }
 }
+
+it("lets the primary choose directly, rejects unlisted choices, and skips redundant routing calls", async () => {
+  const calls: BackendRequest[] = [];
+  let choice = "b";
+  const backend: Backend = {
+    id: "fake", supportsImages: false, isAvailable: async () => ({ ok: true }),
+    async *run(req): AsyncIterable<BackendEvent> {
+      calls.push(req);
+      if (req.routeOnly) {
+        yield { type: "usage", promptTokens: 100, completionTokens: 8, estimated: false };
+        yield { type: "final", text: JSON.stringify({ model: choice }) };
+      } else yield { type: "final", text: req.model, sessionId: req.sessionId ?? randomUUID() };
+    },
+  };
+  const t = await boot((c) => {
+    c.models.duplicate = { ...c.models.a };
+    c.models.unlisted = { backend: "fake", id: "model-unlisted" };
+    c.profiles.p.autoRouting = "primary";
+    c.profiles.p.rules = [{ name: "keyword route", when: { keywords: ["first"] }, route: "a" }];
+  }, new Map([["fake", backend]]));
+  const headers = sessionHeader();
+  const first = await t.post(msg("first task"), headers);
+  expect(first.status).toBe(200);
+  const decision = first.headers.get("x-router-decision-id")!;
+  expect(t.g.store.getDecision(decision)?.details).toMatchObject({ plannerUsage: { promptTokens: 100 }, reason: "Primary model selected b" });
+  expect(calls[0]).toMatchObject({ routeOnly: true, model: "model-a", mode: "readonly" });
+  expect(calls[0]!.sessionId).toBeUndefined();
+  expect(calls[0]!.workdir).not.toBe(t.work);
+  expect(calls[1]).toMatchObject({ model: "model-b", workdir: t.work });
+
+  choice = "unlisted";
+  const second = await t.post(msg("follow-up"), headers);
+  expect(second.status).toBe(200);
+  expect(calls[2]!.prompt).toContain("first task");
+  expect(calls[2]!.prompt).not.toContain("model-unlisted");
+  expect(calls[3]!.prompt).toContain("Agent Router handoff");
+  expect(calls[3]!.model).toBe("model-a");
+
+  expect((await t.post(msg("explicit choice"), { "X-Route-Model": "b" })).status).toBe(200);
+  expect(calls[4]).toMatchObject({ model: "model-b" });
+  const config = YAML.parseDocument(fs.readFileSync(t.cfgPath, "utf8"));
+  config.setIn(["profiles", "p", "default", "fallbacks"], ["duplicate"]);
+  expect(t.g.cfg.save(config.toString(), "dashboard").ok).toBe(true);
+  expect((await t.post(msg("only one distinct candidate"))).status).toBe(200);
+  expect(calls[5]).toMatchObject({ model: "model-a" });
+  expect(calls).toHaveLength(6);
+});
 
 describe("Responses API", () => {
   it("normalizes instructions and text parts and returns a response object", async () => {

@@ -5,7 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import type { LifecycleEvent } from "@agent-router/schema";
 import { adminApi } from "@/lib/api";
 import { useAdminEvents } from "@/lib/sse";
-import { ms, pct, usd, uptime, ago } from "@/lib/format";
+import { ms, pct, usd, uptime, ago, backendLabel } from "@/lib/format";
 import { CHART, Card, EmptyState, ErrorState, Kpi, LoadingRows, PageHeader, StatusChip } from "@/components/ui/kit";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
@@ -36,7 +36,7 @@ export default function Overview() {
   return (
     <>
       <PageHeader title="Overview" description={o ? `Gateway up ${uptime(o.uptimeSec)} · last 24 hours` : "Loading…"}
-        actions={<Button variant="secondary" size="small" onClick={() => nav("/playground")}>Open playground</Button>} />
+        actions={<Button variant="secondary" size="small" onClick={() => nav("/chat")}>Open chat</Button>} />
       {!o ? <LoadingRows rows={2} /> : (
         <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
           <Kpi label="Requests (24h)" value={o.requests24h.toLocaleString()} />
@@ -49,13 +49,13 @@ export default function Overview() {
       )}
 
       <Card title="Backends" bodyClassName="flex flex-wrap gap-3">
-        {be.isLoading ? <LoadingRows rows={1} /> : be.isError ? <ErrorState error={be.error} /> : be.data?.filter((b) => b.enabled).length === 0 ? (
-          <EmptyState title="No backend enabled" description="Enable one in Models & backends, or run the onboarding wizard." action={<Link to="/onboarding" className="text-body-medium text-text-accent underline">Open onboarding</Link>} />
-        ) : be.data?.filter((b) => b.enabled).map((b) => (
+        {be.isLoading ? <LoadingRows rows={1} /> : be.isError ? <ErrorState error={be.error} /> : be.data?.filter((b) => b.enabled && b.id !== "fake").length === 0 ? (
+          <EmptyState title="No backend enabled" description="Enable one in Models & backends, or open setup." action={<Link to="/onboarding" className="text-body-medium text-text-accent underline">Open setup</Link>} />
+        ) : be.data?.filter((b) => b.enabled && b.id !== "fake").map((b) => (
           <div key={b.id} className="flex min-w-56 items-center gap-3 rounded-2xl border border-border-button-default px-4 py-3">
             <StatusDot color={b.ok ? "green" : "yellow"} />
             <div className="min-w-0">
-              <p className="text-body-medium text-text-primary">{b.id}</p>
+              <p className="text-body-medium text-text-primary">{backendLabel(b.id)}</p>
               <p className="truncate text-caption-1-regular text-text-tertiary">{b.ok ? b.version : b.error ?? "unavailable"} · {b.active}/{b.maxConcurrency} running</p>
             </div>
           </div>
@@ -64,12 +64,12 @@ export default function Overview() {
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card title="Requests over time" description="Stacked by backend">
-          {series.length === 0 ? <EmptyState title="No traffic yet" description="Send a request or use the playground." /> : (
+          {series.length === 0 ? <EmptyState title="No traffic yet" description="Send a request or open Chat." /> : (
             <div role="img" aria-label="Stacked area chart of requests per hour by backend" className="h-64">
               <ResponsiveContainer><AreaChart data={series}>
                 <CartesianGrid stroke="var(--color-separator-border)" vertical={false} />
                 <XAxis dataKey="t" tickFormatter={hour} {...axis} /><YAxis allowDecimals={false} {...axis} width={32} /><Tooltip labelFormatter={(t) => hour(Number(t))} {...tip} /><Legend formatter={legendLabel} />
-                {backends.map((b, i) => <Area key={b} type="monotone" dataKey={b} stackId="1" stroke={CHART[i % 5]} fill={CHART[i % 5]} fillOpacity={0.5} />)}
+                {backends.map((b, i) => <Area key={b} type="monotone" dataKey={b} name={backendLabel(b)} stackId="1" stroke={CHART[i % 5]} fill={CHART[i % 5]} fillOpacity={0.5} />)}
               </AreaChart></ResponsiveContainer>
             </div>)}
         </Card>
@@ -112,7 +112,7 @@ export default function Overview() {
               {feed.data.items.map((d) => (
                 <li key={d.id} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="min-w-0"><p className="truncate text-body-medium text-text-primary">{d.virtualModel} → {d.model ?? "–"}</p>
-                    <p className="text-caption-1-regular text-text-tertiary">{d.backend} · {d.type ?? "?"}/{d.complexity ?? "?"} · {ms(d.latencyMs)} · {ago(d.createdAt)}</p></div>
+                    <p className="text-caption-1-regular text-text-tertiary">{backendLabel(d.backend)} · {d.type ?? "?"}/{d.complexity ?? "?"} · {ms(d.latencyMs)} · {ago(d.createdAt)}</p></div>
                   <StatusChip status={d.status} />
                 </li>))}
             </ul>)}

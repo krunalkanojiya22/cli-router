@@ -232,7 +232,7 @@ export function adminRoutes(d: {
     // Admin playground acts with edit permission; edit still needs an explicit mode choice.
     const handle = await d.gw.prepare({
       virtualModel: inp.virtual_model, messages: inp.messages, key: null, requestedMode: inp.mode, workdir: inp.workdir,
-      overrides: { backend: inp.backend, model: inp.model }, source: "playground",
+      overrides: { backend: inp.backend, model: inp.model }, signal: c.req.raw.signal, source: "playground",
     });
     return streamSSE(c, async (s) => {
       s.onAbort(() => handle.abort());

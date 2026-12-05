@@ -5,13 +5,12 @@ import { diffLines } from "diff";
 import { Button as AriaButton, GridList, GridListItem, useDragAndDrop } from "react-aria-components";
 import type { Selection } from "react-aria-components";
 import { RiAddLine, RiArrowDownLine, RiArrowUpLine, RiCloseLine, RiDraggable, RiDeleteBinLine } from "@remixicon/react";
-import { TASK_TYPES, COMPLEXITIES, CONTEXT_SIZES, MODES, type Simulation } from "@agent-router/schema";
+import { TASK_TYPES, COMPLEXITIES, CONTEXT_SIZES, MODES } from "@agent-router/schema";
 import { adminApi, type ConfigIssue } from "@/lib/api";
-import { ago } from "@/lib/format";
+import { ago, backendLabel } from "@/lib/format";
 import { Button } from "@/components/base/buttons/button";
 import { IconButton } from "@/components/base/buttons/icon-button";
 import { Input } from "@/components/base/input/input";
-import { Textarea } from "@/components/base/textarea/textarea";
 import { Select, SelectItem } from "@/components/base/select/select";
 import { Switch } from "@/components/base/switch/switch";
 import { NumberField } from "@/components/base/number-field/number-field";
@@ -26,6 +25,7 @@ import { Card, EmptyState, ErrorState, LoadingRows, PageHeader } from "@/compone
 interface When { type?: string[]; complexity?: string[]; contextSize?: string[]; keywords?: string[]; regex?: string; mode?: string[] }
 interface RuleD { _id: string; name: string; when: When; route: string; fallbacks: string[] }
 interface ProfileD {
+  autoRouting?: "rules" | "primary";
   classifier: { llmFallback: boolean; confidenceThreshold: number; model?: string; timeoutMs?: number };
   economy?: string;
   mode?: string; default: { route: string; fallbacks: string[] }; rules: RuleD[];
@@ -79,10 +79,6 @@ export default function Rules() {
     return doc.toString();
   }, [cfg.data, draft, profile]);
 
-  const validate = useMutation({
-    mutationFn: () => adminApi.validateConfig(nextYaml),
-    onSuccess: (r) => { if (r.ok) { setIssues([]); toast.success("Valid", { description: "This draft passes validation." }); } else setIssues(r.issues); },
-  });
   const save = useMutation({
     mutationFn: () => adminApi.saveConfig(nextYaml),
     onSuccess: (r) => {
@@ -174,11 +170,11 @@ export default function Rules() {
                     <MultiTags label="Context size" options={CONTEXT_SIZES} value={rule.when.contextSize} onChange={(v) => setWhen(rule._id, { contextSize: v })} />
                     <MultiTags label="Mode" options={MODES} value={rule.when.mode} onChange={(v) => setWhen(rule._id, { mode: v })} />
                     <KeywordEditor value={rule.when.keywords ?? []} onChange={(v) => setWhen(rule._id, { keywords: v })} />
-                    <Input label="Regex (case-insensitive, tested on the last user message)" value={rule.when.regex ?? ""} onChange={(v) => setWhen(rule._id, { regex: v })}
+                    <Input label="Regex (case-insensitive, applied to the last user message)" value={rule.when.regex ?? ""} onChange={(v) => setWhen(rule._id, { regex: v })}
                       isInvalid={!!regexErr || !!errFor(profileIdx(ruleIdx, "when.regex"))} errorMessage={regexErr ?? errFor(profileIdx(ruleIdx, "when.regex"))} hint={!regexErr && rule.when.regex ? "Valid regex" : undefined} />
                   </fieldset>
                   <Select label="Route to model" selectedKey={rule.route || null} onSelectionChange={(k) => updateRule(rule._id, { route: String(k) })} isInvalid={!!errFor(profileIdx(ruleIdx, "route"))} triggerClassName="w-full" popoverClassName="w-(--trigger-width)">
-                    {models.map((m) => <SelectItem key={m} id={m} textValue={m}>{m} <span className="text-text-tertiary">· {cfg.data!.parsed.models[m].backend}</span></SelectItem>)}
+                    {models.map((m) => <SelectItem key={m} id={m} textValue={m}>{m} <span className="text-text-tertiary">· {backendLabel(cfg.data!.parsed.models[m].backend)}</span></SelectItem>)}
                   </Select>
                   {errFor(profileIdx(ruleIdx, "route")) && <p role="alert" className="-mt-3 text-caption-1-regular text-text-primary">{errFor(profileIdx(ruleIdx, "route"))}</p>}
                   <FallbackEditor models={models} value={rule.fallbacks} onChange={(v) => updateRule(rule._id, { fallbacks: v })} error={issues.find((x) => x.path.startsWith(profileIdx(ruleIdx, "fallbacks")))?.message} />
@@ -186,7 +182,6 @@ export default function Rules() {
               </Card>
             ) : <Card><EmptyState title="Select a rule" description="Pick one on the left, or add a new rule." /></Card>}
           </div>
-          <TestPanel profile={profile} yaml={nextYaml} ruleName={rule?.name} dirty={dirty} />
         </TabPanel>
 
         <TabPanel id="profile" className="pt-4">
@@ -229,7 +224,6 @@ export default function Rules() {
           <span className="px-2 text-body-medium text-text-primary">Unsaved changes</span>
           <div className="flex gap-2">
             <Button variant="ghost" size="small" onClick={() => cfg.data && setProfile((p) => (setDraft(withIds(cfg.data!.parsed.profiles[p])), setIssues([]), p))}>Discard</Button>
-            <Button variant="secondary" size="small" onClick={() => validate.mutate()} disabled={validate.isPending}>Validate</Button>
             <Button size="small" onClick={() => setShowDiff(true)}>Review & save</Button>
           </div>
         </div>)}
@@ -289,26 +283,5 @@ function FallbackEditor({ models, value, onChange, error }: { models: string[]; 
         {avail.map((m) => <SelectItem key={m} id={m} textValue={m}>{m}</SelectItem>)}</Select>}
       {error && <p role="alert" className="text-caption-1-regular text-text-primary">{error}</p>}
     </div>
-  );
-}
-
-function TestPanel({ profile, yaml, ruleName, dirty }: { profile: string; yaml: string; ruleName?: string; dirty: boolean }) {
-  const [prompt, setPrompt] = useState("Fix the failing test in src/auth/login.ts — it throws a TypeError");
-  const run = useMutation({ mutationFn: () => adminApi.simulate({ profile, messages: [{ role: "user", content: prompt }], draft_yaml: dirty ? yaml : undefined }) });
-  const r: Simulation | undefined = run.data;
-  return (
-    <Card title="Test this rule" description={dirty ? "Runs against your unsaved draft. Nothing is executed." : "Runs against the saved config. Nothing is executed."} className="mt-4">
-      <div className="flex flex-col gap-3">
-        <Textarea aria-label="Test prompt" value={prompt} onChange={setPrompt} rows={3} />
-        <div><Button size="small" onClick={() => run.mutate()} disabled={run.isPending || !prompt.trim()}>{run.isPending ? "Simulating…" : "Simulate"}</Button></div>
-        {run.isError && <p role="alert" className="text-body-regular text-text-primary">{(run.error as Error).message}</p>}
-        {r && (
-          <div className="flex flex-col gap-2 rounded-2xl bg-background-secondary-default p-4" aria-live="polite">
-            <p className="text-body-medium text-text-primary">→ {r.route.model} <span className="text-text-tertiary">({r.route.backend}/{r.route.modelId})</span>{r.route.matchedRule ? <> via rule <b>{r.route.matchedRule}</b></> : " via profile default"}</p>
-            <p className="text-caption-1-regular text-text-secondary">type {r.classification.type} · {r.classification.complexity} · confidence {r.classification.confidence}{r.llmClassifierUsed ? " · LLM classifier consulted" : ""}</p>
-            <ul className="text-caption-1-regular text-text-secondary">{r.evaluations.map((e) => <li key={e.name}>{e.matched ? "✓" : "✗"} <b className={ruleName === e.name ? "text-text-primary" : ""}>{e.name}</b> — {e.checks.map((c) => `${c.field}: ${c.pass ? "ok" : c.detail}`).join("; ")}</li>)}</ul>
-          </div>)}
-      </div>
-    </Card>
   );
 }

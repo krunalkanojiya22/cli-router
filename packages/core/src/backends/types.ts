@@ -14,6 +14,8 @@ export interface BackendRequest {
   persistSession?: boolean;
   /** Backend-issued ID for an existing conversation owned by this key. */
   sessionId?: string;
+  /** Use the adapter's isolated, noninteractive routing configuration. */
+  routeOnly?: boolean;
 }
 
 export type ErrorKind = "unavailable" | "rate_limited" | "crash" | "timeout" | "aborted" | "other";

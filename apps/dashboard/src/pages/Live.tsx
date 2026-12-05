@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { Decision, LifecycleEvent } from "@agent-router/schema";
 import { adminApi } from "@/lib/api";
 import { useAdminEvents } from "@/lib/sse";
-import { ms } from "@/lib/format";
+import { backendLabel, ms } from "@/lib/format";
 import { Button } from "@/components/base/buttons/button";
 import { Chip } from "@/components/base/badges/chip";
 import { Select, SelectItem } from "@/components/base/select/select";
@@ -75,7 +75,7 @@ export default function Live() {
                   return (
                     <TableRow id={d.id}>
                       <TableCell><StatusChip status={d.status} /></TableCell>
-                      <TableCell><TableText>{`${d.virtualModel} → ${d.backend ?? "?"}/${d.model ?? "?"}`}</TableText></TableCell>
+                      <TableCell><TableText>{`${d.virtualModel} → ${backendLabel(d.backend)}/${d.model ?? "?"}`}</TableText></TableCell>
                       <TableCell className="tabular-nums">{live ? <LiveElapsed createdAt={d.createdAt} /> : ms(d.latencyMs)}</TableCell>
                       <TableCell><span className="line-clamp-2 wrap-anywhere" title={d.workdir ?? undefined}><Mono>{d.workdir ?? "–"}</Mono></span></TableCell>
                       <TableCell><Chip variant="caption" color={d.mode === "edit" ? "orange" : "gray"}>{d.mode}</Chip></TableCell>

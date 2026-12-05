@@ -53,6 +53,8 @@ export const ProfileSchema = z.object({
   default: z.object({ route: z.string(), fallbacks: z.array(z.string()).default([]) }),
   /** Optional lower-cost route for lightweight tasks sent to the auto virtual model. */
   economy: z.string().optional(),
+  /** How the auto virtual model chooses between this profile's configured routes. */
+  autoRouting: z.enum(["rules", "primary"]).optional(),
   rules: z.array(RuleSchema).default([]),
 });
 export type Profile = z.infer<typeof ProfileSchema>;

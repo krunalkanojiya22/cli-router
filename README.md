@@ -41,8 +41,8 @@ macOS first (Electron). The same gateway also runs headless with `router start`.
 ## Features
 
 - **Drop-in OpenAI API.** `/v1/chat/completions` (streaming and non-streaming), a text subset of `/v1/responses`, and `/v1/models`. Existing SDKs and editors work by changing the base URL.
-- **Task-aware routing.** Auto uses local heuristics and ordered rules, with an optional economy model for lighter jobs. Other virtual models can opt into a classifier model for low-confidence requests.
-- **Two real backends.** Claude Code and Codex CLI, plus a built-in fake backend for demo mode and tests. Model ids live in `router.yaml`, never in code.
+- **Task-aware routing.** Auto can ask the primary model to choose from configured candidates, or route locally using ordered rules and an optional economy model.
+- **Two backends.** Run requests through Claude Code or Codex. Model IDs live in `router.yaml`.
 - **Safe fallback.** If a backend fails before any output has streamed, the router moves to the next model in the chain. In edit mode it only falls back before any tool has run.
 - **Auto routing with persistent memory.** Choose one primary model, then send `model: "auto"` and reuse an `X-Session-Id` to keep context across model switches and restarts.
 - **Read-only by default.** Edit mode needs both an explicit request and a key that is allowed to edit. Workdirs are checked against an allowlist using real paths.
@@ -57,7 +57,7 @@ macOS first (Electron). The same gateway also runs headless with `router start`.
 - For real backends, at least one of:
   - `claude` (Claude Code CLI), signed in
   - `codex` (Codex CLI), signed in
-- No CLIs installed? **Demo mode** runs everything on the built-in fake backend.
+- Install Claude Code or Codex before setting up the desktop app.
 
 ## Quick start
 
@@ -70,12 +70,7 @@ npm run dev
 
 `npm run dev` rebuilds the native SQLite module for Electron, builds the dashboard and opens the app.
 
-On first launch the onboarding wizard walks through four steps:
-
-1. **Detect CLIs.** Finds `claude` and `codex` on your machine.
-2. **Primary model.** Accept the CLI recommendation, select one model, or type a custom ID. When the CLI recommends a primary and describes a separate model as economical, Auto can set up both from that catalog.
-3. **First API key.** The secret is shown once.
-4. **Try it.** A ready-to-paste `curl` command.
+On first launch, Agent Router checks for `claude` and `codex`. Choose a primary model or accept the suggestion, then open the dashboard. Auto configures candidates from the installed CLI catalogs. Create an API key later under **API keys** when connecting another client.
 
 Closing the window leaves the gateway running. Use the menu bar icon to reopen the dashboard or quit.
 
@@ -172,7 +167,7 @@ Send the same UUID and API key on every turn, including the first. The header wo
 
 With `auto`, the gateway saves text turns and tool activity summaries in SQLite. It reuses the CLI session when possible and sends a bounded handoff when switching models. Other virtual models resume the original CLI session. Router session history expires after the configured retention period of inactivity. Calls without the header remain ephemeral.
 
-In **Models & backends → Auto routing**, choose a primary model and optionally an economy model for lightweight work. Auto evaluates your routing rules locally. **Decisions** shows the route taken and whether the router resumed a CLI session or sent a conversation handoff.
+In **Models & backends → Auto routing**, enable **Let the primary model choose** to delegate model selection on live requests. This adds a routing call when several models are eligible. The rules option routes locally. **Decisions** shows the chosen route, routing-pass usage when reported, and whether the router resumed a CLI session or sent a conversation handoff.
 
 ### Other endpoints
 
@@ -183,7 +178,7 @@ In **Models & backends → Auto routing**, choose a primary model and optionally
 1. **Features.** Prompt length, code and file signals, number of files mentioned, edit intent and similar cues.
 2. **Classification.** A heuristic classifier assigns a task type (`code-edit`, `debug`, `review`, `qa`, `explain`, `refactor`, `agentic-multifile`) and a complexity (`trivial`, `medium`, `hard`).
 3. **Rules.** The first matching rule chooses the model and its fallback chain.
-4. **Default selection.** If no rule matches, Auto can keep the last model for a follow-up, use the economy model for lightweight tasks, or use the primary model. An LLM classifier is optional for other virtual models.
+4. **Model selection.** In rules mode an unmatched request can stay on the last model for a follow-up, use the economy model, or use the primary. In primary mode the primary chooses directly from the configured candidates.
 5. **Execution.** The chosen backend runs under its concurrency pool. On failure before output, the router tries the fallbacks in order.
 
 Full rule semantics: [docs/routing.md](docs/routing.md).
@@ -233,7 +228,7 @@ More: [docs/backends.md](docs/backends.md) (verified CLI flags and quirks) and [
 | Decisions | Searchable history with an evidence drawer, CSV and JSON export, and cURL replay. |
 | Routing rules | Drag to reorder, per-field validation, a test panel for draft changes, diff review and history. |
 | Models & backends | Configure models, enable backends, and verify that an id really runs. |
-| Playground | Run or simulate a prompt and see the routing decision. |
+| Chat | Send a message and see the response and routing decision. |
 | API keys | Create, revoke and scope keys. Secrets are shown once. |
 | Settings | Workdir allowlist, execution defaults, privacy and a raw YAML editor. |
 
@@ -295,7 +290,7 @@ npm run dist           # package a macOS .dmg/.zip (unsigned)
 | 409 `session_busy` | Another turn for that `X-Session-Id` is still running. |
 | Claude startup is slow or picks up your hooks | Omit `extraArgs` for safe mode, or set `extraArgs: []` to load your usual setup. See [docs/backends.md](docs/backends.md). |
 | Port in use | Change `server.port` or `adminPort` in `router.yaml` and restart. |
-| A model id behaves like a different model | Check it with the Verify button in Models & backends or `router doctor --verify`. |
+| A model id behaves like a different model | Inspect the routed model in Decisions or use `router doctor --verify`. |
 
 ## Status and roadmap
 

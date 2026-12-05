@@ -15,7 +15,7 @@ export const NAV = [
   { to: "/decisions", label: "Decisions", icon: RiHistoryLine },
   { to: "/rules", label: "Routing rules", icon: RiRouteLine },
   { to: "/models", label: "Models & backends", icon: RiCpuLine },
-  { to: "/playground", label: "Playground", icon: RiTerminalBoxLine },
+  { to: "/chat", label: "Chat", icon: RiTerminalBoxLine },
   { to: "/keys", label: "API keys", icon: RiKey2Line },
   { to: "/settings", label: "Settings", icon: RiSettings3Line },
 ] as const;
@@ -73,7 +73,6 @@ export function Shell() {
           {NAV.map(({ to, label, icon }) => <CommandPaletteItem key={to} id={to} icon={icon}>{label}</CommandPaletteItem>)}
         </CommandPaletteSection>
         <CommandPaletteSection title="Quick actions">
-          <CommandPaletteItem id="/playground?dry=1" icon={RiRouteLine} description="Simulate">Simulate a prompt</CommandPaletteItem>
           <CommandPaletteItem id="/keys?new=1" icon={RiKey2Line} description="Create">New API key</CommandPaletteItem>
         </CommandPaletteSection>
       </CommandPalette>
