@@ -5,7 +5,7 @@ export interface BackendRequest {
   messages: ChatMessage[];
   /** Flattened prompt (see flatten.ts). */
   prompt: string;
-  /** Concrete model id, from router.yaml. */
+  /** Concrete model id, as discovered from the CLI or chosen by the user. */
   model: string;
   workdir: string;
   mode: Mode;

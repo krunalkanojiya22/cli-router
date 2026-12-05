@@ -5,7 +5,7 @@
   "type": "module",
   "bin": { "router": "./bin/router.mjs" },
   "scripts": {
-    "dev": "tsx watch src/cli.ts start --config ../../router.yaml",
+    "dev": "tsx watch src/cli.ts start",
     "start": "tsx src/cli.ts start",
     "typecheck": "tsc --noEmit -p ."
   },
