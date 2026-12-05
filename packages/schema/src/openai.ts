@@ -21,6 +21,10 @@ export const ChatRequestSchema = z.object({
   stop: z.union([z.string(), z.array(z.string())]).optional(),
   user: z.string().optional(),
   tools: z.array(z.unknown()).optional(),
+  // Hints that agent clients send. Unknown or malformed values are ignored, so these never reject a request.
+  reasoning_effort: z.unknown().optional(),
+  speed: z.unknown().optional(),
+  service_tier: z.unknown().optional(),
 }).passthrough();
 export type ChatRequest = z.infer<typeof ChatRequestSchema>;
 
@@ -46,6 +50,9 @@ export const ResponsesRequestSchema = z.object({
   conversation: z.null().optional(),
   tools: z.array(z.unknown()).nullish(), // ignored, like chat completions: the agent CLI uses its own tools
   tool_choice: z.unknown().nullish(),
+  reasoning: z.unknown().optional(),
+  speed: z.unknown().optional(),
+  service_tier: z.unknown().optional(),
   text: z.object({ format: z.object({ type: z.literal("text") }).optional() }).nullish(),
 }).passthrough();
 export type ResponsesRequest = z.infer<typeof ResponsesRequestSchema>;

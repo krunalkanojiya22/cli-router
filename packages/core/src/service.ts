@@ -15,6 +15,7 @@ import type { Metrics } from "./observability/metrics.js";
 import { Pool, QueueTimeoutError } from "./runtime/pool.js";
 import { resolveWorkdir, WorkdirError } from "./runtime/workdir.js";
 import { estimateTokens, contentToText, countImages } from "./routing/features.js";
+import type { Effort, Speed } from "./runtime/effort.js";
 import { resolveOverride, resolveProfileName, route, RoutingError } from "./routing/engine.js";
 import type { Session, Store } from "./store/db.js";
 import { addHandoff, recordTurn } from "./store/conversation.js";
@@ -31,6 +32,10 @@ export interface ExecRequest {
   sessionId?: string;
   maxTokens?: number | null;
   hasClientTools?: boolean;
+  /** Reasoning effort the client asked for. Passed to the CLI that runs the task. */
+  effort?: Effort;
+  /** `fast` makes the main model prefer a quicker model when it delegates. */
+  speed?: Speed;
   signal?: AbortSignal;
   source: "api" | "playground";
 }
@@ -210,6 +215,7 @@ export class Gateway {
         const backend = this.d.backends.get(id);
         return !!backend && (!images || backend.supportsImages);
       },
+      speed: req.speed,
       mainModelPlanner: async (alias, prompt) => {
         const model = cfg.models[alias]!, backend = this.d.backends.get(model.backend);
         if (!backend) return null;
@@ -246,6 +252,7 @@ export class Gateway {
         features: sim.features, classification: sim.classification, evaluations: sim.evaluations,
         llmClassifierUsed: sim.llmClassifierUsed, plannerUsage, reason: sim.route.reason, fallbacks: sim.route.fallbacks,
         promptPreview: previewOf(messages, cfg.logging.redactPrompts),
+        ...(req.effort ? { effort: req.effort } : {}), ...(req.speed ? { speed: req.speed } : {}),
       },
     };
     this.active.set(id, { ac, decision });
@@ -256,13 +263,13 @@ export class Gateway {
     const self = this;
     return {
       id, simulation: sim, mode, workdir, abort: () => ac.abort(),
-      stream: self.execute(id, messages, req.messages, chain, mode, workdir, ac, decision, cfg, session),
+      stream: self.execute(id, messages, req.messages, chain, mode, workdir, ac, decision, cfg, session, req.effort),
     };
   }
 
   private async *execute(
     id: string, messages: ChatMessage[], suppliedMessages: ChatMessage[], chain: string[], mode: Mode, workdir: string,
-    ac: AbortController, decision: Decision, cfg: RouterConfig, session?: SessionTurn,
+    ac: AbortController, decision: Decision, cfg: RouterConfig, session?: SessionTurn, effort?: Effort,
   ): AsyncGenerator<ExecEvent> {
     const started = Date.now();
     const previous = session?.previous;
@@ -350,7 +357,7 @@ export class Gateway {
           prompt = flattenMessages(attemptMessages);
           const events = backend.run({
             messages: attemptMessages, prompt, model: m.id, workdir, mode, timeoutMs: cfg.defaults.timeoutMs,
-            env: {}, persistSession: !!session, sessionId: resumeId,
+            env: {}, persistSession: !!session, sessionId: resumeId, effort,
           }, ac.signal);
           for await (const ev of events as AsyncIterable<BackendEvent>) {
             if (ev.type === "raw") { rawEvents.push(ev.event); continue; }

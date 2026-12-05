@@ -1,6 +1,7 @@
 import type { Backend, BackendEvent, BackendRequest, ErrorKind } from "./types.js";
 import { minimalEnv, runOnce, spawnLines } from "../runtime/spawn.js";
 import { discoverModels } from "./modelCatalog.js";
+import { codexEffort } from "../runtime/effort.js";
 
 export function buildCodexArgs(req: BackendRequest, extra: string[] = []): string[] {
   const args = ["exec", "--json", "--skip-git-repo-check", "-C", req.workdir, "-m", req.model,
@@ -8,6 +9,7 @@ export function buildCodexArgs(req: BackendRequest, extra: string[] = []): strin
   if (req.routeOnly) return [...args, "--ephemeral", "--ignore-user-config", "--ignore-rules",
     "--disable", "shell_tool", "--disable", "unified_exec", "-c", 'web_search="disabled"',
     "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-"];
+  if (req.effort) args.push("-c", `model_reasoning_effort="${codexEffort(req.effort)}"`);
   if (!req.sessionId && !req.persistSession) args.push("--ephemeral");
   args.push(...extra);
   if (req.sessionId) args.push("resume", req.sessionId);

@@ -12,6 +12,7 @@ import type { Metrics } from "../../observability/metrics.js";
 import { ApiError, E } from "./errors.js";
 import { responseMessages, responsesFormat } from "./responses.js";
 import { z } from "zod";
+import { parseEffort, parseSpeed } from "../../runtime/effort.js";
 
 type Env = { Variables: { key: KeyInfo | null } };
 
@@ -65,14 +66,15 @@ export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; health: Healt
     onError: (c) => c.json(E.bad("Request body too large", null, "request_too_large").toBody(), 413),
   });
 
-  const prepare = async (c: Context<Env>, request: Pick<ExecRequest, "virtualModel" | "messages" | "maxTokens" | "hasClientTools">) => {
+  const prepare = async (c: Context<Env>, request: Pick<ExecRequest, "virtualModel" | "messages" | "maxTokens" | "hasClientTools" | "effort" | "speed">) => {
     const h = (name: string) => c.req.header(name) || undefined;
     const mode = h("x-mode");
     if (mode && !(MODES as readonly string[]).includes(mode)) throw E.bad(`X-Mode must be one of ${MODES.join(", ")}`, "x-mode");
     const sessionId = c.req.header("x-session-id");
     if (sessionId === "") throw E.bad("X-Session-Id must be a UUID.", "x-session-id", "invalid_session_id");
     const handle = await d.gw.prepare({
-      ...request, key: c.get("key"), requestedMode: mode as Mode | undefined, workdir: h("x-workdir"),
+      ...request, effort: parseEffort(h("x-route-effort")) ?? request.effort, speed: parseSpeed(h("x-route-speed")) ?? request.speed,
+      key: c.get("key"), requestedMode: mode as Mode | undefined, workdir: h("x-workdir"),
       overrides: { backend: h("x-route-backend"), model: h("x-route-model") }, sessionId, signal: c.req.raw.signal, source: "api",
     });
     const { profile, route } = handle.simulation;
@@ -96,6 +98,7 @@ export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; health: Healt
     const { handle, router } = await prepare(c, {
       virtualModel: body.model, messages: body.messages,
       maxTokens: body.max_completion_tokens ?? body.max_tokens ?? null, hasClientTools: !!body.tools?.length,
+      effort: parseEffort(body.reasoning_effort), speed: parseSpeed(body.speed, body.service_tier),
     });
     return respond(c, handle, body.stream, chatFormat(body, router));
   });
@@ -104,6 +107,7 @@ export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; health: Healt
     const body = await readBody(c, ResponsesRequestSchema);
     const { handle, router } = await prepare(c, {
       virtualModel: body.model, messages: responseMessages(body), maxTokens: body.max_output_tokens ?? null, hasClientTools: !!body.tools?.length,
+      effort: parseEffort((body.reasoning as { effort?: unknown } | null | undefined)?.effort), speed: parseSpeed(body.speed, body.service_tier),
     });
     return respond(c, handle, body.stream, responsesFormat(body, router));
   });

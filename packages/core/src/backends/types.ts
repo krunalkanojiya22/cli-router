@@ -1,4 +1,5 @@
 import type { BackendModelOption, ChatMessage, Mode } from "@agent-router/schema";
+import type { Effort } from "../runtime/effort.js";
 
 export interface BackendRequest {
   messages: ChatMessage[];
@@ -14,6 +15,8 @@ export interface BackendRequest {
   persistSession?: boolean;
   /** Backend-issued ID for an existing conversation owned by this key. */
   sessionId?: string;
+  /** Reasoning effort requested by the client, passed to the CLI. */
+  effort?: Effort;
   /** Use the adapter's isolated, noninteractive routing configuration. */
   routeOnly?: boolean;
 }

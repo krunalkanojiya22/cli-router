@@ -12,6 +12,8 @@ Pipeline (`packages/core/src/routing/engine.ts`):
 
 Reasons shown in Activity: "Main model delegated to X", "Main model kept the task", "Only one eligible model", "Main model unavailable for this request. Using an eligible alternative.", and for previews "Preview uses the main model. A live request lets it choose."
 
+**Effort and speed hints.** `reasoning_effort` / `reasoning.effort` (or `X-Route-Effort`) goes to the CLI that runs the task, not to the routing call: `claude --effort <level>` and Codex `-c model_reasoning_effort="<level>"`. Levels are clamped per CLI (`none`/`minimal` become `low` for Claude; `max` becomes `xhigh` for Codex). `speed: "fast"`, `service_tier: "priority"` or `X-Route-Speed: fast` adds an instruction to the planner prompt to prefer the fastest suitable model; it never forces one. Unknown values are ignored.
+
 Delegation adds one model call when several models are eligible, then runs the task on the selected model. Activity shows routing-pass usage separately when the CLI reports it. The main model can weigh capability and speed from the catalog descriptions; the CLI catalogs do not provide live billing rates.
 
 ## Conversations

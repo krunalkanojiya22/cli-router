@@ -107,6 +107,26 @@ describe("main model delegation", () => {
     expect((await t.post(msg("x"), { "X-Route-Model": "model-b" })).status).toBe(200);
   });
 
+  it("passes the client's effort to the CLI and makes the main model prefer speed when asked", async () => {
+    const fake = new RecordingBackend({ models: ["model-a", "model-b"] });
+    const t = await boot({ backends: new Map([["fake", fake]]) });
+    const efforts = () => fake.requests.map((r) => r.effort);
+    expect((await t.post({ ...msg("one"), reasoning_effort: "high" })).status).toBe(200);
+    expect((await post(t.g.apiUrl + "/v1/responses", t.secret, { ...input("two"), reasoning: { effort: "Low" } })).status).toBe(200);
+    expect((await t.post({ ...msg("three"), reasoning_effort: "low" }, { "X-Route-Effort": "max" })).status).toBe(200); // header wins
+    expect((await t.post({ ...msg("four"), reasoning_effort: "turbo" })).status).toBe(200); // unknown values are ignored
+    expect(efforts()).toEqual(["high", "low", "max", undefined]);
+
+    expect(fake.planner.every((p) => !p.prompt.includes("The client asked for speed"))).toBe(true);
+    const fast = await t.post({ ...msg("quick one"), speed: "fast" });
+    expect(t.g.store.getDecision(fast.headers.get("x-router-decision-id")!)?.details).toMatchObject({ speed: "fast" });
+    await t.post({ ...msg("tier"), service_tier: "priority" });
+    await t.post(msg("header"), { "X-Route-Speed": "fast" });
+    const asked = fake.planner.filter((p) => p.prompt.includes("The client asked for speed"));
+    expect(asked).toHaveLength(3);
+    expect(asked[0]!.prompt).toContain('"speed":"fast"');
+  });
+
   it("makes no routing call when only the main model is selected", async () => {
     const fake = new RecordingBackend({ models: ["model-a", "model-b"] });
     const t = await boot({ backends: new Map([["fake", fake]]), settings: { allowedModels: [{ backend: "fake", id: "model-a" }] } });

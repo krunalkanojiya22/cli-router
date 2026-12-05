@@ -158,7 +158,11 @@ Tools defined by the client are ignored (the response carries `X-Router-Warning`
 | `X-Workdir` | Directory the agent runs in. Must be inside an allowed root. |
 | `X-Mode: edit` | Allow file edits. Requires a key with edit permission. |
 | `X-Route-Backend`, `X-Route-Model` | Skip delegation and run a specific discovered model. A `provider/model` model name does the same. |
+| `X-Route-Effort` | Reasoning effort (`low`, `medium`, `high`, `xhigh`, `max`; `minimal` and `none` also accepted). Overrides `reasoning_effort` / `reasoning.effort` in the body. |
+| `X-Route-Speed` | `fast` makes the main model prefer a quicker model. Overrides `speed` / `service_tier` in the body. |
 | `X-Session-Id` | UUID that keeps a conversation across turns, including model switches. |
+
+**Effort and speed.** Effort is passed straight to the CLI that runs the task (`claude --effort`, or Codex `model_reasoning_effort`), clamped to a level that CLI accepts. Speed is a hint: with `speed: "fast"` (or `service_tier: "priority"`) the main model is told to choose the fastest model that can still do the task. Unrecognised values are ignored. Activity shows both on the request.
 
 Responses include `X-Router-Backend`, `X-Router-Model`, `X-Router-Decision-Id` and an `x_router` body field.
 

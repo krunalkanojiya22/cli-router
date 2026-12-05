@@ -1,6 +1,7 @@
 import type { Backend, BackendEvent, BackendRequest, ErrorKind } from "./types.js";
 import { minimalEnv, runOnce, spawnLines } from "../runtime/spawn.js";
 import { discoverModels } from "./modelCatalog.js";
+import { claudeEffort } from "../runtime/effort.js";
 
 /** Tools denied in readonly mode on top of plan permission mode. */
 const READONLY_DENY = ["Edit", "Write", "NotebookEdit", "Bash"];
@@ -9,6 +10,7 @@ export function buildClaudeArgs(req: BackendRequest, extra: string[] = []): stri
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--model", req.model];
   if (req.routeOnly) return [...args, "--permission-mode", "plan", "--tools", "", "--strict-mcp-config",
     "--setting-sources", "", "--no-session-persistence", ...extra];
+  if (req.effort) args.push("--effort", claudeEffort(req.effort));
   if (req.mode === "edit") args.push("--permission-mode", "acceptEdits");
   else args.push("--permission-mode", "plan", "--disallowedTools", READONLY_DENY.join(","));
   if (req.sessionId) args.push("--resume", req.sessionId);

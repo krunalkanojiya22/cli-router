@@ -8,6 +8,7 @@ export { extractFeatures } from "./routing/features.js";
 export { classify } from "./routing/classifier.js";
 export { flattenMessages } from "./backends/flatten.js";
 export { resolveWorkdir, WorkdirError } from "./runtime/workdir.js";
+export { parseEffort, parseSpeed, claudeEffort, codexEffort } from "./runtime/effort.js";
 export { FakeBackend } from "./backends/fake.js";
 export { ClaudeCodeBackend, buildClaudeArgs, parseClaudeLine } from "./backends/claudeCode.js";
 export { CodexBackend, buildCodexArgs, parseCodexLine } from "./backends/codex.js";

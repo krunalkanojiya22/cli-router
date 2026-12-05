@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { classify, extractFeatures, flattenMessages, resolveWorkdir, WorkdirError, route, parseClaudeLine, parseCodexLine, buildClaudeArgs, buildCodexArgs } from "../src/index.js";
+import { classify, extractFeatures, flattenMessages, resolveWorkdir, WorkdirError, route, parseClaudeLine, parseCodexLine, buildClaudeArgs, buildCodexArgs, parseEffort, parseSpeed } from "../src/index.js";
 import { SettingsPatchSchema, SettingsSchema, type RouterConfig } from "@agent-router/schema";
 import { Pool, QueueTimeoutError } from "../src/runtime/pool.js";
 
@@ -270,5 +270,40 @@ describe("pool", () => {
   it("hands the slot to a waiter on release", async () => {
     const p = new Pool("x", 1, 1000);
     const r1 = await p.acquire(); const w = p.acquire(); r1(); (await w)(); expect(p.active).toBe(0);
+  });
+});
+
+describe("effort and speed hints", () => {
+  const base = { messages: [], prompt: "p", model: "m1", workdir: "/w", mode: "readonly" as const, timeoutMs: 1, env: {} };
+
+  it("recognises effort levels and ignores anything else", () => {
+    expect(parseEffort("HIGH")).toBe("high");
+    expect(parseEffort(" xhigh ")).toBe("xhigh");
+    for (const bad of ["turbo", "", 3, null, undefined, "high; rm -rf /"]) expect(parseEffort(bad)).toBeUndefined();
+  });
+
+  it("reads speed from `speed` first, then the priority service tier", () => {
+    expect(parseSpeed("fast")).toBe("fast");
+    expect(parseSpeed(undefined, "priority")).toBe("fast");
+    expect(parseSpeed("standard", "priority")).toBeUndefined();
+    expect(parseSpeed(undefined, "flex")).toBeUndefined();
+    expect(parseSpeed(undefined)).toBeUndefined();
+  });
+
+  it("gives each CLI a level it accepts", () => {
+    const claude = (effort: any) => buildClaudeArgs({ ...base, effort });
+    expect(claude("high")).toEqual(expect.arrayContaining(["--effort", "high"]));
+    expect(claude("max")).toEqual(expect.arrayContaining(["--effort", "max"]));
+    expect(claude("minimal")).toEqual(expect.arrayContaining(["--effort", "low"]));
+    expect(buildClaudeArgs(base)).not.toContain("--effort");
+    expect(buildClaudeArgs({ ...base, effort: "high", routeOnly: true })).not.toContain("--effort");
+
+    const codex = (effort: any, extra: Partial<typeof base & { sessionId: string }> = {}) => buildCodexArgs({ ...base, effort, ...extra });
+    expect(codex("high")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="high"']));
+    expect(codex("max")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="xhigh"']));
+    expect(codex("none")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="minimal"']));
+    expect(buildCodexArgs(base).join(" ")).not.toContain("model_reasoning_effort");
+    const resumed = codex("low", { sessionId: "abc" });
+    expect(resumed.indexOf('model_reasoning_effort="low"')).toBeLessThan(resumed.indexOf("resume"));
   });
 });
