@@ -4,6 +4,8 @@ import { ModeSchema } from "./routing.js";
 export interface BackendModelOption {
   id: string;
   label: string;
+  recommended?: boolean;
+  economy?: boolean;
 }
 
 export const DecisionStatusSchema = z.enum(["queued", "running", "ok", "error", "cancelled", "timeout"]);

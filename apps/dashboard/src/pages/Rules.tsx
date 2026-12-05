@@ -27,6 +27,7 @@ interface When { type?: string[]; complexity?: string[]; contextSize?: string[];
 interface RuleD { _id: string; name: string; when: When; route: string; fallbacks: string[] }
 interface ProfileD {
   classifier: { llmFallback: boolean; confidenceThreshold: number; model?: string; timeoutMs?: number };
+  economy?: string;
   mode?: string; default: { route: string; fallbacks: string[] }; rules: RuleD[];
 }
 let uid = 0;
@@ -199,7 +200,7 @@ export default function Rules() {
               <Select label="Default mode" selectedKey={draft.mode ?? "inherit"} onSelectionChange={(k) => update((d) => ({ ...d, mode: k === "inherit" ? undefined : String(k) }))} triggerClassName="w-full" popoverClassName="w-(--trigger-width)">
                 <SelectItem id="inherit" textValue="inherit">Inherit global default</SelectItem><SelectItem id="readonly" textValue="readonly">Read-only</SelectItem><SelectItem id="edit" textValue="edit">Edit (also needs an edit-permitted key)</SelectItem>
               </Select>
-              <Switch isSelected={draft.classifier.llmFallback} onChange={(v) => update((d) => ({ ...d, classifier: { ...d.classifier, llmFallback: v } }))}>LLM classifier fallback (only when rule confidence is low)</Switch>
+              <Switch isSelected={draft.classifier.llmFallback} onChange={(v) => update((d) => ({ ...d, classifier: { ...d.classifier, llmFallback: v } }))}>LLM classifier fallback for other virtual models</Switch>
               <NumberField label="Confidence threshold" minValue={0} maxValue={1} step={0.05} value={draft.classifier.confidenceThreshold} onChange={(v) => update((d) => ({ ...d, classifier: { ...d.classifier, confidenceThreshold: Number.isNaN(v) ? 0.6 : v } }))} />
               <Select label="Classifier model" selectedKey={draft.classifier.model ?? null} onSelectionChange={(k) => update((d) => ({ ...d, classifier: { ...d.classifier, model: String(k) } }))} triggerClassName="w-full" popoverClassName="w-(--trigger-width)" isInvalid={!!profileErr("classifier.model")}>
                 {models.map((m) => <SelectItem key={m} id={m} textValue={m}>{m}</SelectItem>)}

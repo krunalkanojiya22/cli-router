@@ -51,6 +51,8 @@ export const ProfileSchema = z.object({
   /** Default mode for requests on this profile. 'edit' is an opt-in; the key must also be permitted to edit. */
   mode: ModeSchema.optional(),
   default: z.object({ route: z.string(), fallbacks: z.array(z.string()).default([]) }),
+  /** Optional lower-cost route for lightweight tasks sent to the auto virtual model. */
+  economy: z.string().optional(),
   rules: z.array(RuleSchema).default([]),
 });
 export type Profile = z.infer<typeof ProfileSchema>;
@@ -96,6 +98,7 @@ export const ConfigSchema = z.object({
   };
   for (const [pn, p] of Object.entries(cfg.profiles)) {
     needModel(["profiles", pn, "default", "route"], p.default.route);
+    needModel(["profiles", pn, "economy"], p.economy);
     p.default.fallbacks.forEach((f, i) => needModel(["profiles", pn, "default", "fallbacks", i], f));
     needModel(["profiles", pn, "classifier", "model"], p.classifier.model);
     if (p.classifier.llmFallback && !p.classifier.model)

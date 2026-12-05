@@ -26,7 +26,7 @@ describe("admin API", () => {
     });
     for (const [backend, models] of [
       ["claude-code", [{ id: "fixture-claude", label: "Fixture Claude" }]],
-      ["codex", [{ id: "fixture-codex", label: "Fixture Codex" }, { id: "fixture-codex-2", label: "fixture-codex-2" }]],
+      ["codex", [{ id: "fixture-codex", label: "Fixture Codex", recommended: true }, { id: "fixture-codex-2", label: "fixture-codex-2", economy: true }]],
     ] as const) {
       const url = `/backends/${backend}/models`;
       expect((await fetch(t.g.adminUrl + "/admin/api" + url)).status).toBe(401);

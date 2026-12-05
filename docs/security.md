@@ -14,6 +14,6 @@
 | Privacy | Optional redaction of prompt/response bodies in stored decisions; retention (default 30 days). |
 | Session ownership | `X-Session-Id` is a client label scoped to the authenticated API key. Only a backend-issued ID from that key's successful turn can resume a CLI session. The gateway rechecks the key's profile and edit permissions and the workdir allowlist on every turn. |
 
-Session opt-in stores transcripts in the CLI's local session files. Router log redaction and retention apply to the router database and do not redact or delete CLI transcripts.
+`X-Session-Id` opts into CLI session files. With `model: "auto"`, it also stores successful text turns and tool activity summaries in the local SQLite database. Auto can forward recent excerpts to the newly selected backend within the same conversation. The router removes this history when an inactive session expires under `logging.retentionDays` or its key is deleted. Prompt and response redaction apply to decision previews. CLI session files have their own storage and retention.
 
 Known limits: the gateway is not a sandbox. In edit mode the agent can change files inside the workdir. Anyone holding an edit-permitted key can drive that. Keep the bind local, or put TLS in front.

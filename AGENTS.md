@@ -29,7 +29,7 @@ node apps/gateway/bin/router.mjs doctor [--verify]
 **Native module gotcha:** `better-sqlite3` is compiled per runtime. Tests/CLI need `npm run native:node`; the Electron app and E2E need `npm run native:electron`. `NODE_MODULE_VERSION` errors mean the wrong one is active. `npm run ci` ends on the Node build.
 
 ## State (all green as of last run)
-`npm run ci` covers the gateway, dashboard, and Electron. Backend tests cover text Responses API compatibility and API-key-scoped CLI session resume across restarts. The desktop test covers onboarding, API key creation, a Playground run, virtualized Decisions and Live requests tables, keyboard navigation, and theme persistence at the minimum window size.
+`npm run ci` covers the gateway, dashboard, and Electron. Backend tests cover text Responses API compatibility, key-scoped CLI session resume, and Auto conversation handoffs across backends and restarts. The desktop test covers single-model onboarding, Auto settings, API key creation, a Playground run, virtualized Decisions and Live requests tables, keyboard navigation, and theme persistence at the minimum window size.
 
 Onboarding discovers models from the installed CLIs (`GET /admin/api/backends/:id/models`, implemented in `packages/core/src/backends/modelCatalog.ts`: `claude` via a stream-json initialize control request, `codex` via `app-server` JSON-RPC over stdio, 10 s timeout). The dashboard shows them in a ComboBox that also accepts custom IDs, and falls back to manual entry if discovery fails. Tests use `test/fixtures/fake-model-catalog.mjs`; discovery was also run by hand against the real `claude` (14 models, ~0.9 s) and `codex` (8 models, ~0.2 s); CI does not run it.
 

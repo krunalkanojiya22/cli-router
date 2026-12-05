@@ -4,11 +4,15 @@ import { minimalEnv, spawnLines } from "../runtime/spawn.js";
 
 const ModelId = z.string().min(1);
 const DisplayName = z.string().optional();
-const ClaudeModels = z.array(z.object({ value: ModelId, displayName: DisplayName }));
+const ClaudeModels = z.array(z.object({ value: ModelId, displayName: DisplayName, description: z.string().optional() }));
 const CodexModels = z.object({
-  data: z.array(z.object({ model: ModelId, displayName: DisplayName, hidden: z.boolean().optional() })),
+  data: z.array(z.object({
+    model: ModelId, displayName: DisplayName, description: z.string().optional(),
+    hidden: z.boolean().optional(), isDefault: z.boolean().optional(),
+  })),
   nextCursor: z.string().nullish(),
 });
+const ECONOMY_DESCRIPTION = /\b(?:affordable|cost-effective|most efficient for simpler tasks)\b/i;
 
 export async function discoverModels(command: string, kind: "claude" | "codex", workdir: string): Promise<BackendModelOption[]> {
   const abort = new AbortController();
@@ -18,7 +22,11 @@ export async function discoverModels(command: string, kind: "claude" | "codex", 
   const proc = spawnLines({ command, args, cwd: workdir, env: minimalEnv(), timeoutMs: 10_000, signal: abort.signal, keepStdinOpen: true });
   const send = (message: object) => proc.input.write(JSON.stringify(message) + "\n");
   const options = new Map<string, BackendModelOption>();
-  const add = (id: string, label?: string) => options.set(id, { id, label: label || id });
+  const add = (id: string, label?: string, description?: string, recommended?: boolean) => options.set(id, {
+    id, label: label || id,
+    ...(recommended && { recommended: true }),
+    ...(description && ECONOMY_DESCRIPTION.test(description) && { economy: true }),
+  });
   const cursors = new Set<string>();
   let requestId = 1;
 
@@ -35,7 +43,7 @@ export async function discoverModels(command: string, kind: "claude" | "codex", 
         if (message?.type !== "control_response" || message.response?.request_id !== "models") continue;
         if (message.response.subtype !== "success") break;
         const list = ClaudeModels.parse(message.response.response?.models);
-        for (const item of list) add(item.value, item.displayName);
+        for (const item of list) add(item.value, item.displayName, item.description, /\(recommended\)/i.test(item.displayName ?? ""));
         return [...options.values()];
       }
       if (message?.id !== requestId) continue;
@@ -46,7 +54,7 @@ export async function discoverModels(command: string, kind: "claude" | "codex", 
         continue;
       }
       const page = CodexModels.parse(message.result);
-      for (const item of page.data) if (!item.hidden) add(item.model, item.displayName);
+      for (const item of page.data) if (!item.hidden) add(item.model, item.displayName, item.description, item.isDefault);
       if (!page.nextCursor) return [...options.values()];
       if (cursors.has(page.nextCursor)) break;
       cursors.add(page.nextCursor);

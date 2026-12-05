@@ -162,7 +162,7 @@ export function adminRoutes(d: {
       if (!r.ok) return c.json({ error: { message: "draft config is invalid", code: "invalid_draft" }, issues: r.issues }, 400);
       cfg = r.config;
     }
-    const model = input.virtual_model ?? Object.keys(cfg.virtual_models)[0] ?? "";
+    const model = input.virtual_model ?? (cfg.virtual_models.auto ? "auto" : Object.keys(cfg.virtual_models)[0] ?? "");
     try {
       return c.json(await route({ config: cfg, model, messages, mode: input.mode, profileOverride: input.profile }));
     } catch (e) {

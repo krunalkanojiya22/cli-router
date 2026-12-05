@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { Decision, KeyInfo, CreateKeyInput, Mode } from "@agent-router/schema";
+import type { ChatMessage, Decision, KeyInfo, CreateKeyInput, Mode, ToolActivity } from "@agent-router/schema";
 
 export interface DecisionFilter {
   from?: number; to?: number; backend?: string; model?: string; profile?: string;
@@ -22,12 +22,19 @@ export interface Session {
   mode: Mode;
 }
 
+export interface ConversationTurn {
+  messages: { role: ChatMessage["role"]; text: string }[];
+  reply: string;
+  tools: ToolActivity[];
+}
+
 export class Store {
   readonly db: Database.Database;
   constructor(file: string) {
     if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
     this.db = new Database(file);
     this.db.pragma("journal_mode = WAL");
+    this.db.pragma("foreign_keys = ON");
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS decisions (
         id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, key_name TEXT, virtual_model TEXT NOT NULL,
@@ -52,6 +59,11 @@ export class Store {
         model TEXT NOT NULL, model_id TEXT NOT NULL, workdir TEXT NOT NULL,
         mode TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (key_id, id)
       );
+      CREATE TABLE IF NOT EXISTS conversation_turns (
+        sequence INTEGER PRIMARY KEY, key_id TEXT NOT NULL, session_id TEXT NOT NULL, turn TEXT NOT NULL,
+        FOREIGN KEY (key_id, session_id) REFERENCES sessions(key_id, id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_conversation_turns ON conversation_turns(key_id, session_id, sequence);
     `);
   }
   close() { this.db.close(); }
@@ -133,12 +145,45 @@ export class Store {
         profile, backend, model, model_id AS modelId, workdir, mode FROM sessions WHERE key_id=? AND id=?
     `).get(keyId, id) as Session | undefined;
   }
-  saveSession(s: Session) {
+  private saveSession(s: Session) {
     this.db.prepare(`
       INSERT INTO sessions (key_id,id,backend_session_id,virtual_model,profile,backend,model,model_id,workdir,mode,updated_at)
       VALUES (@keyId,@id,@backendSessionId,@virtualModel,@profile,@backend,@model,@modelId,@workdir,@mode,@updatedAt)
-      ON CONFLICT(key_id,id) DO UPDATE SET updated_at=@updatedAt
+      ON CONFLICT(key_id,id) DO UPDATE SET backend_session_id=@backendSessionId, backend=@backend,
+        model=@model, model_id=@modelId, updated_at=@updatedAt
     `).run({ ...s, updatedAt: Date.now() });
+  }
+
+  saveSessionTurn(session: Session, turn?: ConversationTurn) {
+    this.db.transaction(() => {
+      if (!this.db.prepare("SELECT 1 FROM api_keys WHERE id=? AND revoked=0").get(session.keyId)) return;
+      this.saveSession(session);
+      if (turn) {
+        this.db.prepare("INSERT INTO conversation_turns (key_id,session_id,turn) VALUES (?,?,?)")
+          .run(session.keyId, session.id, JSON.stringify(turn));
+      }
+    })();
+  }
+
+  /** A failed native resume may still have changed the CLI's transcript. */
+  invalidateNativeSession(keyId: string, id: string) {
+    this.db.prepare("UPDATE sessions SET backend_session_id='' WHERE key_id=? AND id=?").run(keyId, id);
+  }
+
+  hasConversation(keyId: string, id: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM conversation_turns WHERE key_id=? AND session_id=? LIMIT 1").get(keyId, id);
+  }
+
+  conversationContext(keyId: string, id: string): ConversationTurn[] {
+    const rows = this.db.prepare(`
+      WITH recent AS (
+        SELECT sequence, turn FROM conversation_turns WHERE key_id=? AND session_id=? ORDER BY sequence DESC LIMIT 6
+      ), opening AS (
+        SELECT sequence, turn FROM conversation_turns WHERE key_id=? AND session_id=? ORDER BY sequence LIMIT 1
+      )
+      SELECT sequence, turn FROM recent UNION SELECT sequence, turn FROM opening ORDER BY sequence
+    `).all(keyId, id, keyId, id) as { turn: string }[];
+    return rows.map(({ turn }) => JSON.parse(turn) as ConversationTurn);
   }
 
   // ---- api keys ----
@@ -191,7 +236,13 @@ export class Store {
     return this.getKey(id);
   }
   revokeKey(id: string) { return this.db.prepare("UPDATE api_keys SET revoked=1 WHERE id=?").run(id).changes > 0; }
-  deleteKey(id: string) { return this.db.prepare("DELETE FROM api_keys WHERE id=?").run(id).changes > 0; }
+  deleteKey(id: string) {
+    return this.db.transaction(() => {
+      const deleted = this.db.prepare("DELETE FROM api_keys WHERE id=?").run(id).changes > 0;
+      if (deleted) this.db.prepare("DELETE FROM sessions WHERE key_id=?").run(id);
+      return deleted;
+    })();
+  }
 
   // ---- config history ----
   addHistory(source: string, yaml: string, diff: string) {

@@ -19,6 +19,8 @@ export interface RouteInput {
   profileOverride?: string;
   /** A resumed session uses its original route after the caller's profile and override are checked. */
   sessionModel?: string;
+  /** Last successful route, available for ambiguous Auto follow-ups. */
+  previousModel?: string;
 }
 
 export class RoutingError extends Error {
@@ -145,16 +147,33 @@ export async function route(input: RouteInput): Promise<Simulation> {
   };
 
   let { evaluations, rule } = run(classification);
-  if (profile.classifier.llmFallback && profile.classifier.model && input.llm && classification.confidence < profile.classifier.confidenceThreshold) {
+  const auto = input.model === "auto";
+  if (!auto && profile.classifier.llmFallback && profile.classifier.model && input.llm && classification.confidence < profile.classifier.confidenceThreshold) {
     const refined = await llmClassify(profile, lastUser, input.llm, classification);
     llmUsed = true;
     if (refined) { classification = refined; ({ evaluations, rule } = run(refined)); }
   }
 
   const desc = `type=${classification.type}, complexity=${classification.complexity}, confidence=${classification.confidence}`;
-  const choice = rule
+  const economy = profile.economy;
+  const lightweight = input.mode === "readonly" && features.images === 0 && classification.contextSize === "small" &&
+    classification.confidence >= 0.6 && (
+      (["qa", "explain"].includes(classification.type) && classification.complexity === "trivial") ||
+      (["marketing", "writing"].includes(classification.type) && classification.complexity !== "hard")
+    );
+  const followUp = input.previousModel && classification.confidence < 0.6 &&
+    /^(?:please\s+)?(?:continue\b|go on\b|try again\b|make (?:it|that)\b|what about\b)/i.test(lastUser.trim());
+  let choice = rule
     ? pickRoute(cfg, rule.route, rule.fallbacks, rule.name, `${desc}, matched rule '${rule.name}'`)
     : pickRoute(cfg, profile.default.route, profile.default.fallbacks, null, `${desc}, no rule matched → profile default`);
+  if (auto && !rule) {
+    const defaultChain = [profile.default.route, ...profile.default.fallbacks];
+    if (followUp && input.previousModel) {
+      choice = pickRoute(cfg, input.previousModel, defaultChain.filter((alias) => alias !== input.previousModel), null, "Auto kept the previous model for this follow-up");
+    } else if (economy && economy !== profile.default.route && lightweight && cfg.backends[cfg.models[economy]!.backend]?.enabled) {
+      choice = pickRoute(cfg, economy, defaultChain.filter((alias) => alias !== economy), null, `${desc}, Auto chose the economy model`);
+    }
+  }
   return { profile: profileName, features, classification, llmClassifierUsed: llmUsed, evaluations, route: choice };
 }
 

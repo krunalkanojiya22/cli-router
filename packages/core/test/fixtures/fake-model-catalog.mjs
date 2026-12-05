@@ -17,10 +17,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     initialized = true;
   } else if (message.method === "model/list" && initialized) {
     send(message.params.cursor === "page-2" ? {
-      id: message.id, result: { data: [{ model: "fixture-codex-2" }], nextCursor: null },
+      id: message.id, result: { data: [{ model: "fixture-codex-2", description: "Fast and affordable for easier tasks." }], nextCursor: null },
     } : {
       id: message.id, result: {
-        data: [{ model: "fixture-codex", displayName: "Fixture Codex" }, { model: "hidden", hidden: true }],
+        data: [{ model: "fixture-codex", displayName: "Fixture Codex", isDefault: true }, { model: "hidden", hidden: true }],
         nextCursor: "page-2",
       },
     });

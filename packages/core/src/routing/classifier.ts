@@ -1,5 +1,12 @@
 import type { Classification, Complexity, ContextSize, Features, TaskType } from "@agent-router/schema";
 
+const DELIVERABLES: [TaskType, RegExp][] = [
+  ["seo", /^(?:please\s+)?(?:run |do |perform |conduct )?(?:(?:an?|the) )?(?:technical )?seo audit\b/i],
+  ["writing", /^(?:please\s+)?(?:write|draft|prepare|summarize|proofread)\b[^\n.!?]{0,60}\b(?:release notes|blog post|article|email|changelog)\b/i],
+  ["marketing", /^(?:please\s+)?(?:write|draft|create|rewrite)\b[^\n.!?]{0,60}\b(?:marketing copy|ad copy|landing page copy|launch email|social media post|product description)\b/i],
+  ["video", /^(?:please\s+)?(?:edit|trim|render|cut)\b[^\n.!?]{0,60}\b(?:video|clip|footage)\b/i],
+];
+
 export function contextSize(tokens: number): ContextSize {
   return tokens < 2_000 ? "small" : tokens < 20_000 ? "medium" : "large";
 }
@@ -9,6 +16,7 @@ export function classify(f: Features, lastUser: string): Classification {
   const scores = new Map<TaskType, number>();
   const bump = (t: TaskType, n: number) => scores.set(t, (scores.get(t) ?? 0) + n);
   for (const [t, n] of Object.entries(f.keywordHits)) bump(t as TaskType, n * 1.0);
+  for (const [type, pattern] of DELIVERABLES) if (pattern.test(lastUser.trim())) bump(type, 2);
   if (f.stackTraces > 0) bump("debug", 3);
   if (f.diffMarkers > 0) bump("review", 2);
   if (f.filePaths >= 4) bump("agentic-multifile", 2);

@@ -20,6 +20,10 @@ export const KEYWORDS: Record<string, string[]> = {
   explain: ["explain", "what does", "how does", "walk me through", "why does", "understand"],
   qa: ["what is", "what's", "how do i", "difference between", "can you", "should i", "best way"],
   "agentic-multifile": ["across the codebase", "all files", "every file", "multiple files", "entire repo", "whole project", "end to end", "across files", "throughout"],
+  writing: ["release notes", "blog post", "write an email", "draft an email", "write an article", "proofread", "summarize", "rewrite this paragraph"],
+  marketing: ["marketing copy", "ad copy", "landing page copy", "launch email", "social media post", "product description"],
+  seo: ["seo audit", "technical seo", "keyword research", "search rankings", "meta description"],
+  video: ["edit this video", "trim this video", "video editing", "add captions", "render this video"],
 };
 
 const STACK = /(^\s+at\s+\S+\s*\(.+:\d+:\d+\))|(Traceback \(most recent call last\))|(Exception in thread)|(panic:)|(^\s+File ".+", line \d+)/gm;

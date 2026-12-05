@@ -41,10 +41,10 @@ macOS first (Electron). The same gateway also runs headless with `router start`.
 ## Features
 
 - **Drop-in OpenAI API.** `/v1/chat/completions` (streaming and non-streaming), a text subset of `/v1/responses`, and `/v1/models`. Existing SDKs and editors work by changing the base URL.
-- **Task-aware routing.** Features are extracted from each prompt and classified by a heuristic classifier, then matched against ordered rules (first match wins). An optional small-model classifier handles low-confidence cases, with results cached by prompt hash and a hard timeout.
+- **Task-aware routing.** Auto uses local heuristics and ordered rules, with an optional economy model for lighter jobs. Other virtual models can opt into a classifier model for low-confidence requests.
 - **Two real backends.** Claude Code and Codex CLI, plus a built-in fake backend for demo mode and tests. Model ids live in `router.yaml`, never in code.
 - **Safe fallback.** If a backend fails before any output has streamed, the router moves to the next model in the chain. In edit mode it only falls back before any tool has run.
-- **Resumable sessions.** Send `X-Session-Id` and the router resumes the original CLI session with the same model, profile, workdir and mode, including across restarts.
+- **Auto routing with persistent memory.** Choose one primary model, then send `model: "auto"` and reuse an `X-Session-Id` to keep context across model switches and restarts.
 - **Read-only by default.** Edit mode needs both an explicit request and a key that is allowed to edit. Workdirs are checked against an allowlist using real paths.
 - **Explainable.** Every decision stores its features, the rule that matched, the chosen model, fallbacks, timing and token usage, and is returned in the response as `x_router`.
 - **Desktop app.** Tray-resident, onboarding wizard that discovers the models your installed CLIs offer, admin token in the OS keychain, hot-reloading config with diff and revert.
@@ -70,13 +70,12 @@ npm run dev
 
 `npm run dev` rebuilds the native SQLite module for Electron, builds the dashboard and opens the app.
 
-On first launch the onboarding wizard walks through five steps:
+On first launch the onboarding wizard walks through four steps:
 
 1. **Detect CLIs.** Finds `claude` and `codex` on your machine.
-2. **Models.** Choose from the models each CLI reports, or type a custom id. If discovery fails you can still enter ids by hand.
-3. **Starter profile.** Balanced, speed or quality.
-4. **First API key.** The secret is shown once.
-5. **Try it.** A ready-to-paste `curl` command.
+2. **Primary model.** Accept the CLI recommendation, select one model, or type a custom ID. When the CLI recommends a primary and describes a separate model as economical, Auto can set up both from that catalog.
+3. **First API key.** The secret is shown once.
+4. **Try it.** A ready-to-paste `curl` command.
 
 Closing the window leaves the gateway running. Use the menu bar icon to reopen the dashboard or quit.
 
@@ -152,7 +151,7 @@ Tools defined by the client are ignored (the response carries `X-Router-Warning`
 | `X-Workdir` | Directory the agent runs in. Must be inside an allowed root. |
 | `X-Mode: edit` | Allow file edits. Requires a key with edit permission. |
 | `X-Route-Backend`, `X-Route-Model` | Bypass the classifier. Subject to the config allowlist. A `provider/model` model name does the same. |
-| `X-Session-Id` | UUID that resumes a CLI session across turns. |
+| `X-Session-Id` | UUID that keeps a conversation across turns, including model switches with `auto`. |
 
 Responses include `X-Router-Backend`, `X-Router-Model`, `X-Router-Profile`, `X-Router-Decision-Id` and an `x_router` body field.
 
@@ -169,9 +168,11 @@ second = client.responses.create(model="auto", input="What did I call my project
 print(second.output_text)
 ```
 
-Send the same UUID and API key on every turn, including the first. The header works on both completion endpoints, and a successful turn returns it as `x_router.session_id`. The gateway resumes the original session with the original model, profile, workdir and mode, so later turns only need the new message. Send edit mode again if the original turn used it. Concurrent turns on one session return `409 session_busy`.
+Send the same UUID and API key on every turn, including the first. The header works on both completion endpoints, and a successful turn returns it as `x_router.session_id`. Later turns only need the new message. Each conversation stays bound to its virtual model, profile, workdir, and mode. Send edit mode again if the original turn used it. Concurrent turns on one session return `409 session_busy`.
 
-Without the header, CLI sessions are ephemeral. With it, the CLI keeps its own conversation history, and the gateway keeps a key-scoped mapping that survives restarts and expires with the decision retention period.
+With `auto`, the gateway saves text turns and tool activity summaries in SQLite. It reuses the CLI session when possible and sends a bounded handoff when switching models. Other virtual models resume the original CLI session. Router session history expires after the configured retention period of inactivity. Calls without the header remain ephemeral.
+
+In **Models & backends → Auto routing**, choose a primary model and optionally an economy model for lightweight work. Auto evaluates your routing rules locally. **Decisions** shows the route taken and whether the router resumed a CLI session or sent a conversation handoff.
 
 ### Other endpoints
 
@@ -181,8 +182,8 @@ Without the header, CLI sessions are ephemeral. With it, the CLI keeps its own c
 
 1. **Features.** Prompt length, code and file signals, number of files mentioned, edit intent and similar cues.
 2. **Classification.** A heuristic classifier assigns a task type (`code-edit`, `debug`, `review`, `qa`, `explain`, `refactor`, `agentic-multifile`) and a complexity (`trivial`, `medium`, `hard`).
-3. **Rules.** The profile's ordered `rules` are checked; the first match picks the model and its fallback chain. If nothing matches, the profile default applies.
-4. **LLM fallback (optional).** When classifier confidence is below the threshold, a small model can classify instead. Results are cached and the call has a hard timeout.
+3. **Rules.** The first matching rule chooses the model and its fallback chain.
+4. **Default selection.** If no rule matches, Auto can keep the last model for a follow-up, use the economy model for lightweight tasks, or use the primary model. An LLM classifier is optional for other virtual models.
 5. **Execution.** The chosen backend runs under its concurrency pool. On failure before output, the router tries the fallbacks in order.
 
 Full rule semantics: [docs/routing.md](docs/routing.md).

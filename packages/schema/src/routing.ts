@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const TASK_TYPES = [
   "code-edit", "refactor", "debug", "review", "explain", "qa",
-  "agentic-multifile", "long-context", "other",
+  "agentic-multifile", "long-context", "writing", "marketing", "seo", "video", "other",
 ] as const;
 export const COMPLEXITIES = ["trivial", "medium", "hard"] as const;
 export const CONTEXT_SIZES = ["small", "medium", "large"] as const;

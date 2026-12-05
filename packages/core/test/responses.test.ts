@@ -114,12 +114,15 @@ describe("Responses API", () => {
 describe("X-Session-Id", () => {
   it("resumes across a gateway restart and across endpoints on the original route and workdir", async () => {
     const fake = new RecordingBackend(), backends = new Map([["fake", fake]]);
-    const t = await makeGateway((c) => { c.profiles.p.rules = [{ name: "switch", when: { keywords: ["switch"] }, route: "b" }]; }, backends);
+    const t = await makeGateway((c) => {
+      c.virtual_models.manual = { profile: "p" };
+      c.profiles.p.rules = [{ name: "switch", when: { keywords: ["switch"] }, route: "b" }];
+    }, backends);
     const subdir = path.join(t.work, "subdir");
     fs.mkdirSync(subdir);
     const headers = sessionHeader();
     try {
-      const first = await t.post(msg("first"), { ...headers, "X-Workdir": subdir });
+      const first = await t.post({ ...msg("first"), model: "manual" }, { ...headers, "X-Workdir": subdir });
       expect(first.status).toBe(200);
       expect(await first.json()).toMatchObject({ x_router: { session_id: headers["X-Session-Id"] } });
     } finally { await t.close(); }
@@ -130,7 +133,7 @@ describe("X-Session-Id", () => {
     });
     cleanup.push(gateway.stop);
     const resumed = await post(gateway.apiUrl + "/v1/responses", t.secret, {
-      ...input("switch"),
+      model: "manual",
       instructions: "Be brief",
       input: [{ role: "user", content: "old turn" }, { role: "assistant", content: "old answer" }, { role: "user", content: "switch" }],
     }, headers);
@@ -142,8 +145,68 @@ describe("X-Session-Id", () => {
       model: "model-a", prompt: "<instructions>\nBe brief\n</instructions>\n\nswitch",
     });
     expect(fake.requests[1]!.sessionId).not.toBe(headers["X-Session-Id"]);
-    expect((await post(gateway.apiUrl + "/v1/responses", t.secret, input("x"), { ...headers, "X-Workdir": t.work })).status).toBe(400);
-    expect((await post(gateway.apiUrl + "/v1/responses", t.secret, input("x"), { ...headers, "X-Route-Model": "b" })).status).toBe(400);
+    const manual = { model: "manual", input: "x" };
+    expect((await post(gateway.apiUrl + "/v1/responses", t.secret, manual, { ...headers, "X-Workdir": t.work })).status).toBe(400);
+    expect((await post(gateway.apiUrl + "/v1/responses", t.secret, manual, { ...headers, "X-Route-Model": "b" })).status).toBe(400);
+  });
+
+  it("carries conversation and tool activity across backends after a restart, then resumes the new backend", async () => {
+    const primary = new RecordingBackend(), economy = new RecordingBackend();
+    const backends = new Map([["codex", primary], ["claude-code", economy]]);
+    const t = await makeGateway((c) => {
+      c.backends.codex.enabled = true;
+      c.backends["claude-code"].enabled = true;
+      c.models.a.backend = "codex";
+      c.models.b.backend = "claude-code";
+      c.profiles.p.economy = "b";
+    }, backends);
+    const headers = sessionHeader();
+    try {
+      const first = await t.post(msg("Fix the Juniper login bug [[tool]]"), headers);
+      expect(first.status).toBe(200);
+      expect(await first.json()).toMatchObject({ x_router: { backend: "codex", model: "model-a" } });
+    } finally { await t.close(); }
+
+    const gateway = await startGateway({
+      configPath: t.cfgPath, dataDir: path.join(t.dir, "data"), adminToken: ADMIN,
+      listen: { host: "127.0.0.1", port: 0, adminPort: 0 }, backends, watchConfig: false,
+    });
+    cleanup.push(gateway.stop);
+    const url = gateway.apiUrl + "/v1/responses";
+    const switched = await post(url, t.secret, input("Write release notes for the bug."), headers);
+    expect(switched.status).toBe(200);
+    const body = await switched.json() as { x_router: { decision_id: string } };
+    expect(body).toMatchObject({ x_router: { backend: "claude-code", model: "model-b" } });
+    expect(gateway.store.getDecision(body.x_router.decision_id)?.details).toMatchObject({ memory: "handoff" });
+    expect(economy.requests[0]).toMatchObject({ model: "model-b", sessionId: undefined, persistSession: true });
+    expect(economy.requests[0]!.prompt).toContain("Fix the Juniper login bug");
+    expect(economy.requests[0]!.prompt).toContain("read README.md (fake)");
+    expect(economy.requests[0]!.prompt).toContain("User: Write release notes for the bug.");
+
+    const followUp = await post(url, t.secret, input("Make it shorter."), headers);
+    expect(followUp.status).toBe(200);
+    expect(economy.requests[1]).toMatchObject({ model: "model-b", sessionId: expect.any(String), prompt: "Make it shorter." });
+    expect((await post(url, t.secret, input("Refactor the authentication module."), headers)).status).toBe(200);
+    expect(primary.requests[1]).toMatchObject({ sessionId: undefined });
+    expect(primary.requests[1]!.prompt).toContain("Make it shorter.");
+    expect(primary.requests[1]!.prompt).toContain("Juniper login");
+
+    const other = gateway.store.createKey({ name: "different" }).secret;
+    expect((await post(url, other, input("Write a blog post."), headers)).status).toBe(200);
+    expect(economy.requests[2]).toMatchObject({ sessionId: undefined, prompt: "Write a blog post." });
+  });
+
+  it("rebuilds from committed memory after a native turn fails", async () => {
+    const fake = new RecordingBackend();
+    const t = await boot((c) => { c.profiles.p.default.fallbacks = []; }, new Map([["fake", fake]]));
+    const headers = sessionHeader();
+    expect((await t.post(msg("Remember Juniper."), headers)).status).toBe(200);
+    expect((await t.post(msg("Uncommitted [[fail]]"), headers)).status).toBe(502);
+    expect(fake.requests[1]?.sessionId).toEqual(expect.any(String));
+    expect((await t.post(msg("What did I ask you to remember?"), headers)).status).toBe(200);
+    expect(fake.requests[2]?.sessionId).toBeUndefined();
+    expect(fake.requests[2]?.prompt).toContain("Remember Juniper.");
+    expect(fake.requests[2]?.prompt).not.toContain("Uncommitted");
   });
 
   it("keeps sessions key-scoped, rejects malformed IDs, and leaves chat user metadata ephemeral", async () => {

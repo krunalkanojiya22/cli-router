@@ -14,6 +14,7 @@ import { resolveWorkdir, WorkdirError } from "./runtime/workdir.js";
 import { estimateTokens, contentToText, countImages } from "./routing/features.js";
 import { resolveOverride, resolveProfileName, route, RoutingError } from "./routing/engine.js";
 import type { Session, Store } from "./store/db.js";
+import { addHandoff, recordTurn } from "./store/conversation.js";
 
 const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -157,13 +158,17 @@ export class Gateway {
     if (req.key?.allowedProfiles && !req.key.allowedProfiles.includes(profileName))
       throw E.forbidden(`This API key may not use profile '${profileName}'.`, "profile_not_permitted");
 
+    const autoSession = !!session && req.virtualModel === "auto";
+    let previousModel: string | undefined;
     let messages = req.messages;
     if (previous) {
       const model = cfg.models[previous.model];
       if (previous.virtualModel !== req.virtualModel || previous.profile !== profileName || previous.workdir !== workdir ||
-          previous.mode !== mode || (override && override !== previous.model))
-        throw E.bad("This session is bound to its original model, profile, workdir, and mode.", "x-session-id", "session_mismatch");
-      if (model?.backend !== previous.backend || model.id !== previous.modelId || !cfg.backends[previous.backend]?.enabled)
+          previous.mode !== mode || (!autoSession && override && override !== previous.model))
+        throw E.bad("This session is bound to its original virtual model, profile, workdir, and mode.", "x-session-id", "session_mismatch");
+      const unchanged = model?.backend === previous.backend && model.id === previous.modelId && cfg.backends[previous.backend]?.enabled;
+      if (unchanged) previousModel = previous.model;
+      if (!unchanged && !autoSession)
         throw new ApiError(409, "The session's original backend or model is no longer available in the configuration.", "invalid_request_error", "session_route_unavailable", "x-session-id");
       const last = messages.findLast((message) => message.role === "user");
       if (!last || !contentToText(last.content).trim())
@@ -172,10 +177,11 @@ export class Gateway {
     }
     const sim = await route({
       config: cfg, model: req.virtualModel, messages, mode, maxTokens: req.maxTokens,
-      overrides: req.overrides, sessionModel: previous?.model, llm: (a, p, t) => this.classifierCall(a, p, t, workdir),
+      overrides: req.overrides, sessionModel: autoSession ? undefined : previousModel,
+      previousModel: autoSession ? previousModel : undefined, llm: (a, p, t) => this.classifierCall(a, p, t, workdir),
     });
 
-    const chain = [sim.route.model, ...sim.route.fallbacks.filter((f) => f !== sim.route.model)];
+    const chain = [...new Set([sim.route.model, ...sim.route.fallbacks])];
     if (sim.features.images > 0) {
       const primary = this.d.backends.get(sim.route.backend);
       if (!primary?.supportsImages)
@@ -204,16 +210,19 @@ export class Gateway {
     const self = this;
     return {
       id, simulation: sim, mode, workdir, abort: () => ac.abort(),
-      stream: self.execute(id, messages, chain, mode, workdir, ac, decision, cfg, session),
+      stream: self.execute(id, messages, req.messages, chain, mode, workdir, ac, decision, cfg, session),
     };
   }
 
   private async *execute(
-    id: string, messages: ChatMessage[], chain: string[], mode: Mode, workdir: string,
+    id: string, messages: ChatMessage[], suppliedMessages: ChatMessage[], chain: string[], mode: Mode, workdir: string,
     ac: AbortController, decision: Decision, cfg: RouterConfig, session?: SessionTurn,
   ): AsyncGenerator<ExecEvent> {
     const started = Date.now();
-    const prompt = flattenMessages(messages);
+    const previous = session?.previous;
+    const autoSession = decision.virtualModel === "auto" ? session : undefined;
+    let prompt = flattenMessages(messages);
+    let memory: "new" | "native" | "handoff" | undefined = autoSession ? "new" : undefined;
     const tools: ToolActivity[] = [];
     const tried: { model: string; error: string }[] = [];
     const rawEvents: unknown[] = [];
@@ -228,7 +237,7 @@ export class Gateway {
       decision.completionTokens = usage.c ?? estimateTokens(text);
       decision.usageEstimated = usage.est; decision.costUsd = usage.cost ?? null;
       decision.details = {
-        ...(decision.details as object), fallbacksTried: tried, toolActivity: tools,
+        ...(decision.details as object), fallbacksTried: tried, toolActivity: tools, memory,
         responsePreview: cfg.logging.redactResponses ? "[redacted]" : text.slice(0, 2000),
         rawEvents: rawEvents.slice(-200),
       };
@@ -242,6 +251,7 @@ export class Gateway {
     };
 
     try {
+      const attemptedModels = new Set<string>();
       for (const alias of chain) {
         const m = cfg.models[alias], bcfg = m && cfg.backends[m.backend], backend = m && this.d.backends.get(m.backend);
         if (!m || !bcfg || !bcfg.enabled || !backend) {
@@ -249,6 +259,9 @@ export class Gateway {
           this.emit("fallback", id, { from: alias, reason: "backend disabled" });
           continue;
         }
+        const concreteModel = JSON.stringify([m.backend, m.id]);
+        if (decision.virtualModel === "auto" && attemptedModels.has(concreteModel)) continue;
+        attemptedModels.add(concreteModel);
         decision.backend = m.backend; decision.model = alias; decision.modelId = m.id;
 
         const pool = this.pools.get(m.backend)!;
@@ -265,13 +278,30 @@ export class Gateway {
 
         decision.status = "running"; this.d.store.upsertDecision(decision);
         this.emit("started", id, { backend: m.backend, model: alias });
+        usage = { est: true };
         let outputStarted = false, sideEffects = false, failed: { kind: ErrorKind; message: string } | null = null;
         let backendSessionId: string | undefined;
         const toolsBefore = tools.length;
         try {
+          const resumeId = previous?.backend === m.backend && previous.modelId === m.id ? previous.backendSessionId || undefined : undefined;
+          let attemptMessages = messages;
+          if (autoSession && previous) {
+            if (resumeId) {
+              memory = "native";
+              if (this.d.store.hasConversation(autoSession.keyId, autoSession.id)) {
+                this.d.store.invalidateNativeSession(autoSession.keyId, autoSession.id);
+                previous.backendSessionId = "";
+              }
+            } else {
+              const history = this.d.store.conversationContext(autoSession.keyId, autoSession.id);
+              attemptMessages = history.length ? addHandoff(messages, history) : suppliedMessages;
+              memory = history.length ? "handoff" : "new";
+            }
+          }
+          prompt = flattenMessages(attemptMessages);
           const events = backend.run({
-            messages, prompt, model: m.id, workdir, mode, timeoutMs: cfg.defaults.timeoutMs,
-            env: {}, persistSession: !!session, sessionId: session?.previous?.backendSessionId,
+            messages: attemptMessages, prompt, model: m.id, workdir, mode, timeoutMs: cfg.defaults.timeoutMs,
+            env: {}, persistSession: !!session, sessionId: resumeId,
           }, ac.signal);
           for await (const ev of events as AsyncIterable<BackendEvent>) {
             if (ev.type === "raw") { rawEvents.push(ev.event); continue; }
@@ -284,22 +314,21 @@ export class Gateway {
               usage = { p: ev.promptTokens, c: ev.completionTokens, cost: ev.costUsd, est: ev.estimated };
             } else if (ev.type === "final") {
               if (ev.sessionId && SESSION_ID.test(ev.sessionId)) backendSessionId = ev.sessionId;
-              if (!text && ev.text) { text = ev.text; yield { type: "text", text: ev.text }; }
+              if (!text && ev.text) { outputStarted = true; text = ev.text; yield { type: "text", text: ev.text }; }
             } else if (ev.type === "error") { failed = { kind: ev.kind, message: ev.message }; }
           }
-        } finally { releaseB(); releaseG(); }
-
-        if (!failed && ac.signal.aborted) failed = { kind: "aborted", message: "aborted" };
-        if (!failed && session) {
-          if (!backendSessionId || (session.previous && backendSessionId !== session.previous.backendSessionId)) {
-            failed = { kind: "other", message: "Backend did not confirm the expected session." };
-          } else {
-            this.d.store.saveSession({
-              id: session.id, keyId: session.keyId, backendSessionId, workdir, mode, backend: m.backend,
-              model: alias, modelId: m.id, virtualModel: decision.virtualModel, profile: decision.profile,
-            });
+          if (!failed && ac.signal.aborted) failed = { kind: "aborted", message: "aborted" };
+          if (!failed && session) {
+            if ((resumeId && backendSessionId !== resumeId) || (!autoSession && !backendSessionId)) {
+              failed = { kind: "other", message: "Backend did not confirm the expected session." };
+            } else {
+              this.d.store.saveSessionTurn({
+                id: session.id, keyId: session.keyId, backendSessionId: backendSessionId ?? "", workdir, mode, backend: m.backend,
+                model: alias, modelId: m.id, virtualModel: decision.virtualModel, profile: decision.profile,
+              }, autoSession ? recordTurn(memory === "new" ? attemptMessages : messages, text, tools) : undefined);
+            }
           }
-        }
+        } finally { releaseB(); releaseG(); }
         if (!failed) { yield { type: "done", result: finish("ok", null) }; return; }
 
         if (failed.kind === "aborted") {

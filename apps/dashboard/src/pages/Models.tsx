@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RiAddLine, RiDeleteBinLine, RiEditLine } from "@remixicon/react";
 import { adminApi } from "@/lib/api";
 import { patchConfig } from "@/lib/configPatch";
+import type { RouterConfig } from "@agent-router/schema";
 import { Button } from "@/components/base/buttons/button";
 import { IconButton } from "@/components/base/buttons/icon-button";
 import { Input } from "@/components/base/input/input";
@@ -44,15 +45,48 @@ export default function Models() {
     mutationFn: (v: NonNullable<typeof vmEdit>) => adminApi.putVirtual(v.name, { profile: v.profile }),
     onSuccess: (r) => { if (r.ok) { setVmEdit(null); setIssues([]); toast.success("Virtual model saved"); refresh(); } else setIssues(r.issues); },
   });
+  const saveAuto = useMutation({
+    mutationFn: async ({ profile, primary, economy }: { profile: string; primary?: string; economy?: string | null }) => {
+      const fresh = await adminApi.config();
+      const result = await patchConfig(fresh.raw, (doc) => {
+        if (primary) doc.setIn(["profiles", profile, "default", "route"], primary);
+        if (economy) doc.setIn(["profiles", profile, "economy"], economy);
+        if (economy === null) doc.deleteIn(["profiles", profile, "economy"]);
+      });
+      if (!result.ok) throw new Error(result.issues[0]?.message);
+      await qc.invalidateQueries({ queryKey: ["config"] });
+      toast.success("Auto routing updated");
+    },
+    onError: (error) => toast.error("Could not update Auto", { description: error.message }),
+  });
 
   if (cfg.isError) return <ErrorState error={cfg.error} onRetry={() => cfg.refetch()} />;
   if (!cfg.data || !be.data) return <LoadingRows rows={5} />;
-  const c = cfg.data.parsed;
+  const c: RouterConfig = cfg.data.parsed;
   const backendIds = Object.keys(c.backends), profiles = Object.keys(c.profiles);
+  const autoProfile = c.virtual_models.auto?.profile;
+  const auto = autoProfile ? c.profiles[autoProfile] : undefined;
+  const modelAliases = Object.keys(c.models);
 
   return (
     <>
       <PageHeader title="Models & backends" description="Concrete model ids live in router.yaml. Nothing is hardcoded." />
+
+      {auto && autoProfile && <Card title="Auto routing" description="The primary handles general work. Auto can use an economy model for lightweight tasks and applies any configured routing rules.">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Select label="Primary model" selectedKey={auto.default.route} isDisabled={saveAuto.isPending}
+            onSelectionChange={(key) => { if (key && key !== auto.default.route) saveAuto.mutate({ profile: autoProfile, primary: String(key) }); }}
+            triggerClassName="w-full" popoverClassName="w-(--trigger-width)">
+            {modelAliases.map((alias) => <SelectItem key={alias} id={alias} isDisabled={!c.backends[c.models[alias]!.backend]?.enabled}>{alias}</SelectItem>)}
+          </Select>
+          <Select label="Economy model" selectedKey={auto.economy ?? ":none"} isDisabled={saveAuto.isPending}
+            onSelectionChange={(key) => { if (key) saveAuto.mutate({ profile: autoProfile, economy: key === ":none" ? null : String(key) }); }}
+            triggerClassName="w-full" popoverClassName="w-(--trigger-width)">
+            {[<SelectItem key=":none" id=":none">Use primary model</SelectItem>, ...modelAliases.filter((alias) => alias !== auto.default.route || alias === auto.economy).map((alias) =>
+              <SelectItem key={alias} id={alias} isDisabled={!c.backends[c.models[alias]!.backend]?.enabled}>{alias}</SelectItem>)]}
+          </Select>
+        </div>
+      </Card>}
 
       <Card title="Backends">
         <div className="flex flex-col gap-3">

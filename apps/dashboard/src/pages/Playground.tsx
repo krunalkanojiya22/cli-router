@@ -30,7 +30,7 @@ export default function Playground() {
   const c = cfg.data?.parsed;
   const vms = Object.keys(c?.virtual_models ?? {});
   const models: [string, any][] = Object.entries(c?.models ?? {});
-  const vmSel = vm || vms[0] || "";
+  const vmSel = vms.includes(vm) ? vm : vms.includes("auto") ? "auto" : vms[0] ?? "";
   const roots: string[] = c?.workdir.allowedRoots ?? [];
 
   const messages = () => [...(system.trim() ? [{ role: "system", content: system }] : []), { role: "user", content: user }];

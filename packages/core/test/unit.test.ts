@@ -67,27 +67,45 @@ describe("rule matching", () => {
 
 describe("LLM classifier fallback", () => {
   const cfg = () => cfgOf((c) => {
+    c.virtual_models.manual = { profile: "p" };
     c.profiles.p.classifier = { llmFallback: true, confidenceThreshold: 0.6, model: "b" };
     c.profiles.p.rules = [{ name: "reviews", when: { type: ["review"] }, route: "b" }];
   });
   it("is used only on low confidence, then rules re-run", async () => {
     let calls = 0;
     const llm = async () => { calls++; return '{"type":"review","complexity":"medium"}'; };
-    const s = await route({ config: cfg(), model: "auto", messages: user("hello there"), mode: "readonly", llm });
+    const s = await route({ config: cfg(), model: "manual", messages: user("hello there"), mode: "readonly", llm });
     expect(s.llmClassifierUsed).toBe(true);
     expect(s.classification.source).toBe("llm");
     expect(s.route.matchedRule).toBe("reviews");
-    await route({ config: cfg(), model: "auto", messages: user("hello there"), mode: "readonly", llm });
+    await route({ config: cfg(), model: "manual", messages: user("hello there"), mode: "readonly", llm });
     expect(calls).toBe(1); // cached by prompt hash
   });
   it("falls back to heuristic result when the LLM fails", async () => {
-    const s = await route({ config: cfg(), model: "auto", messages: user("totally new unseen prompt 123"), mode: "readonly", llm: async () => null });
+    const s = await route({ config: cfg(), model: "manual", messages: user("totally new unseen prompt 123"), mode: "readonly", llm: async () => null });
     expect(s.classification.source).not.toBe("llm");
   });
   it("is skipped for confident prompts", async () => {
     let calls = 0;
-    await route({ config: cfg(), model: "auto", messages: user("Traceback (most recent call last)\n  File \"a.py\", line 3\nTypeError bug crash error"), mode: "readonly", llm: async () => { calls++; return null; } });
+    await route({ config: cfg(), model: "manual", messages: user("Traceback (most recent call last)\n  File \"a.py\", line 3\nTypeError bug crash error"), mode: "readonly", llm: async () => { calls++; return null; } });
     expect(calls).toBe(0);
+  });
+});
+
+describe("Auto routing", () => {
+  it("uses local rules, keeps economy work lightweight, and skips paid classification", async () => {
+    const config = cfgOf((c) => {
+      c.profiles.p.economy = "b";
+      c.profiles.p.classifier = { llmFallback: true, model: "b" };
+    });
+    const llm = async () => { throw new Error("unexpected model call"); };
+    const simulate = (prompt: string, mode: "readonly" | "edit" = "readonly") =>
+      route({ config, model: "auto", mode, messages: user(prompt), llm });
+    expect((await simulate("Write release notes for the failing login bug.")).route).toMatchObject({ model: "b", fallbacks: ["a"] });
+    expect((await simulate("Write release notes.", "edit")).route.model).toBe("a");
+    expect((await simulate("Write release notes. " + "x".repeat(8_000))).route.model).toBe("a");
+    expect((await simulate("Audit the site for technical SEO.")).route.model).toBe("a");
+    expect((await simulate("unfamiliar task")).llmClassifierUsed).toBe(false);
   });
 });
 

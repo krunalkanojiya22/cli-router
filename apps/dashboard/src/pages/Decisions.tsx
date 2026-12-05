@@ -111,6 +111,8 @@ function DecisionDrawer({ id, onClose }: { id: string | null; onClose: () => voi
               <TabList aria-label="Decision sections"><Tab id="route">Routing</Tab><Tab id="io">Prompt & response</Tab><Tab id="raw">Raw events</Tab></TabList>
               <TabPanel id="route" className="flex flex-col gap-5 pt-4">
                 <div className="flex flex-wrap gap-2"><StatusChip status={d.status} /><Chip variant="caption" color="cyan">{d.profile}</Chip><Chip variant="caption" color="gray">{d.mode}</Chip>
+                  {d.details?.memory === "native" && <Chip variant="caption" color="gray">CLI session resumed</Chip>}
+                  {d.details?.memory === "handoff" && <Chip variant="caption" color="gray">Conversation handoff</Chip>}
                   {d.details?.llmClassifierUsed && <Chip variant="caption" color="purple">LLM classifier used</Chip>}</div>
                 {d.error && <p role="alert" className="rounded-2xl bg-background-secondary-default p-3 text-body-regular text-text-primary">{d.error}</p>}
                 <Section title="Classification">
