@@ -34,7 +34,7 @@ export function Shell() {
   }, []);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background-full text-text-primary">
+    <div className="flex h-screen overflow-clip bg-background-full text-text-primary">
       <a href="#main" onClick={(event) => { event.preventDefault(); main.current?.focus(); }}
         className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-background-primary-default focus:px-3 focus:py-2">Skip to content</a>
       <aside className="m-3 mr-0 flex w-60 shrink-0 flex-col rounded-3xl border border-border-button-default bg-background-primary-default p-3">
