@@ -5,7 +5,7 @@ declare global {
   interface Window {
     agentRouter?: {
       adminToken: string; apiUrl: string; adminUrl: string; platform: string;
-      pickDirectory?: () => Promise<string | null>; revealData?: () => Promise<void>; getGatewayStatus?: () => Promise<unknown>;
+      pickDirectory?: () => Promise<string | null>; revealData?: () => Promise<void>; relaunch?: () => Promise<void>; getGatewayStatus?: () => Promise<unknown>;
     };
   }
 }
@@ -46,12 +46,15 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 
 /** What the router can use right now: each CLI's status and the model that delegates requests. */
 export interface HealthDoc { ready: boolean; main: MainModelInfo | null; backends: BackendHealth[] }
+/** Whether other devices can reach the API port, and the addresses to use. */
+export interface NetworkDoc { exposed: boolean; pendingRestart: boolean; port: number; addresses: string[] }
 export interface SettingsDoc { settings: Settings; main: MainModelInfo | null }
 
 export const adminApi = {
   health: () => api<HealthDoc>("/health"),
   /** Re-check the CLIs and rediscover their models. */
   refreshHealth: () => api<HealthDoc>("/health/refresh", { method: "POST" }),
+  network: () => api<NetworkDoc>("/network"),
   settings: () => api<SettingsDoc>("/settings"),
   saveSettings: (patch: SettingsPatch) => api<SettingsDoc>("/settings", { method: "PUT", json: patch }),
   decisions: (q: Record<string, string | undefined>) => {

@@ -30,6 +30,8 @@ export interface GatewayOptions {
   adminExtraOrigins?: string[];
   /** Override host/ports from config (tests use 0 for ephemeral). */
   listen?: { host?: string; port?: number; adminPort?: number };
+  /** Force LAN access on or off for this run (ROUTER_LAN). Unset = use the saved setting. */
+  lan?: boolean;
   /** Inject backends (tests). */
   backends?: Map<string, Backend>;
   /** First-run values for settings the user has not changed yet. */
@@ -57,6 +59,8 @@ export function buildBackends(commands: GatewayOptions["commands"] = {}): Map<st
   ]);
 }
 
+const isAllInterfaces = (host: string) => host === "0.0.0.0" || host === "::";
+
 export async function startGateway(o: GatewayOptions): Promise<RunningGateway> {
   const log = o.log ?? jsonLogger;
   const store = new Store(o.ephemeralDatabase ? ":memory:" : path.join(o.dataDir, "router.db"));
@@ -76,8 +80,15 @@ export async function startGateway(o: GatewayOptions): Promise<RunningGateway> {
   const bus = new EventBus(), metrics = new Metrics(), startedAt = Date.now();
   const gw = new Gateway({ cfg, store, backends, bus, metrics, log });
 
+  const c = cfg.config.server;
+  const adminHost = o.listen?.host ?? c.host;
+  // LAN access exposes only the API port, which needs an API key. The admin API and dashboard stay on the admin host.
+  const lan = o.lan ?? c.lan;
+  const apiHost = o.listen?.host ?? (lan ? "0.0.0.0" : c.host);
+  const network = { apiHost, exposed: isAllInterfaces(apiHost), apiPort: 0, lanSetting: () => o.lan ?? cfg.settings.server.lan };
+
   const apiApp = openaiRoutes({ gw, cfg, health, store, backends, metrics, startedAt });
-  const adminApi = adminRoutes({ gw, cfg, health, store, backends, bus, adminToken: o.adminToken, startedAt, extraOrigins: o.adminExtraOrigins });
+  const adminApi = adminRoutes({ gw, cfg, health, store, backends, bus, adminToken: o.adminToken, startedAt, extraOrigins: o.adminExtraOrigins, network });
   // Admin port: JSON/SSE API under /admin/api, built dashboard (if present) at /.
   const adminApp = new Hono();
   adminApp.route("/admin/api", adminApi);
@@ -87,26 +98,27 @@ export async function startGateway(o: GatewayOptions): Promise<RunningGateway> {
     adminApp.get("*", serveStatic({ root, path: "index.html" }));
   }
 
-  const c = cfg.config.server;
-  const host = o.listen?.host ?? c.host;
-  if (host === "0.0.0.0" || host === "::")
-    log("warn", "Binding to all interfaces without TLS. Put a reverse proxy with TLS in front or bind to 127.0.0.1.", { host });
+  if (isAllInterfaces(apiHost))
+    log("warn", "The API port is open to your network without TLS. Anyone who can reach it and holds an API key can run agents. Use trusted networks only.", { host: apiHost });
+  if (isAllInterfaces(adminHost))
+    log("warn", "Binding the admin API to all interfaces without TLS. Bind it to 127.0.0.1.", { host: adminHost });
 
-  const listen = (app: Hono<any>, port: number) => new Promise<{ srv: ServerType; port: number }>((resolve, reject) => {
+  const listen = (app: Hono<any>, host: string, port: number) => new Promise<{ srv: ServerType; port: number }>((resolve, reject) => {
     const srv = serve({ fetch: app.fetch, hostname: host, port }, (info) => resolve({ srv, port: info.port }));
     srv.on("error", reject);
   });
-  const api = await listen(apiApp, o.listen?.port ?? c.port);
-  const admin = await listen(adminApp, o.listen?.adminPort ?? c.adminPort);
+  const api = await listen(apiApp, apiHost, o.listen?.port ?? c.port);
+  const admin = await listen(adminApp, adminHost, o.listen?.adminPort ?? c.adminPort);
+  network.apiPort = api.port;
 
   store.pruneDecisions(cfg.config.logging.retentionDays);
   const prune = setInterval(() => store.pruneDecisions(cfg.config.logging.retentionDays), 6 * 3_600_000);
   prune.unref();
 
-  log("info", "gateway started", { api: `${host}:${api.port}`, admin: `${host}:${admin.port}` });
+  log("info", "gateway started", { api: `${apiHost}:${api.port}`, admin: `${adminHost}:${admin.port}` });
   return {
     gw, cfg, health, store, bus, metrics, apiApp, adminApp,
-    apiUrl: `http://${host}:${api.port}`, adminUrl: `http://${host}:${admin.port}`,
+    apiUrl: `http://${isAllInterfaces(apiHost) ? "127.0.0.1" : apiHost}:${api.port}`, adminUrl: `http://${adminHost}:${admin.port}`,
     async stop() {
       clearInterval(prune); health.stop(); cfg.close();
       for (const id of [...gw.active.keys()]) gw.cancel(id);

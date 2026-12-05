@@ -9,7 +9,7 @@
 | Safe by default | Read-only: claude `--permission-mode plan` with edit/shell tools denied; codex `-s read-only`. Edit needs `X-Mode: edit` (or the default mode set to edit in Settings) **and** an edit-permitted key. |
 | Process hygiene | Args arrays only, no shell; prompt via stdin; minimal env; SIGTERM → SIGKILL; client disconnect or admin cancel kills the process (tested with a real child). |
 | Limits | Per-key rate limit, per-backend and global concurrency (429), request body size, per-request timeout. |
-| Network | Binds `127.0.0.1` by default; loud warning on `0.0.0.0`. CORS on the admin API is restricted to known origins (the desktop app is same-origin and needs none). |
+| Network | Binds `127.0.0.1` by default. Optional LAN access (`server.lan`, off by default, applied at startup) opens only the API port on all interfaces, with a logged warning; the admin API and dashboard stay on loopback, and `host` cannot be changed through the admin API. There is no TLS. CORS on the admin API is restricted to known origins (the desktop app is same-origin and needs none). |
 | Electron | `contextIsolation`, `sandbox`, no `nodeIntegration`; navigation locked to the gateway origin; external links open in the system browser; single instance. |
 | Privacy | Optional redaction of prompt/response bodies in stored decisions; retention (default 30 days). |
 | Session ownership | `X-Session-Id` is a client label scoped to the authenticated API key. Only a backend-issued ID from that key's successful turn can resume a CLI session. The gateway rechecks the key's edit permission and the workdir allowlist on every turn. |

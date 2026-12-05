@@ -17,6 +17,8 @@ export interface BootOptions {
   defaults?: Partial<Settings>;
   /** Applied through the settings API right after start. */
   settings?: SettingsPatch;
+  /** Start with LAN access on: the API binds to all interfaces, the admin API stays on loopback. */
+  lan?: boolean;
   limits?: { maxConcurrency?: number; queueTimeoutMs?: number; bodyLimitBytes?: number };
   /** Called with the temp work directory before the gateway starts. */
   prepare?: (work: string) => void;
@@ -28,9 +30,9 @@ export async function makeGateway(o: BootOptions = {}) {
   o.prepare?.(work);
   const backends = o.backends ?? new Map<string, Backend>([["fake", new FakeBackend({ models: o.models })]]);
   const g = await startGateway({
-    dataDir: path.join(dir, "data"), adminToken: ADMIN, listen: { host: "127.0.0.1", port: 0, adminPort: 0 }, backends,
+    dataDir: path.join(dir, "data"), adminToken: ADMIN, listen: { host: o.lan ? undefined : "127.0.0.1", port: 0, adminPort: 0 }, backends,
     adminExtraOrigins: ["http://localhost:5173"], healthIntervalMs: 0, limits: { maxConcurrency: 2, queueTimeoutMs: 0, ...o.limits },
-    defaults: { workdir: { default: work, allowedRoots: [work] }, timeoutMs: 5000, ...o.defaults },
+    defaults: { workdir: { default: work, allowedRoots: [work] }, timeoutMs: 5000, ...(o.lan ? { server: { lan: true } as Settings["server"] } : {}), ...o.defaults },
   });
   if (o.settings) g.cfg.updateSettings(o.settings);
   const { secret } = g.store.createKey({ name: "t", canEdit: false });

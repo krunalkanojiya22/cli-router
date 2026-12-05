@@ -51,6 +51,7 @@ async function boot() {
       adminExtraOrigins: process.env.ROUTER_DEV_URL ? [new URL(process.env.ROUTER_DEV_URL).origin] : [],
       // Development and test overrides: CLI executables and ports. Normal launches use `claude`, `codex` and the saved ports.
       commands: { claudeCode: process.env.ROUTER_CLAUDE_COMMAND, codex: process.env.ROUTER_CODEX_COMMAND },
+      lan: process.env.ROUTER_LAN === "1" ? true : undefined,
       listen: { port: portFromEnv("ROUTER_PORT"), adminPort: portFromEnv("ROUTER_ADMIN_PORT") },
     });
     gatewayError = null;
@@ -123,6 +124,8 @@ else {
       return r.canceled ? null : r.filePaths[0] ?? null;
     });
     ipcMain.handle("router:reveal-data", () => shell.showItemInFolder(path.join(userData, "data")));
+    // Restart the app, for example to apply the LAN access setting. The gateway stops cleanly first.
+    ipcMain.handle("router:relaunch", () => { app.relaunch(); quitting = true; app.quit(); });
     ipcMain.handle("router:status", () => ({ running: !!gateway, error: gatewayError, apiUrl: gateway?.apiUrl }));
     createWindow();
     buildTray();

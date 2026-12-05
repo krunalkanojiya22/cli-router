@@ -139,6 +139,12 @@ const client = new OpenAI({
 });
 ```
 
+### From another computer on your network
+
+By default everything listens on `127.0.0.1`, so only this computer can reach it. To use the router from another PC on the same Wi-Fi, open **Settings → Network access**, switch on **Allow other devices on my network**, and restart the app. The page then lists the base URLs to use, such as `http://192.168.1.20:8787/v1`, together with an API key and the model `auto`. Headless: `router start --lan` or `ROUTER_LAN=1`.
+
+Only the API port opens. The admin dashboard (`:8788`) stays on this computer. Traffic is not encrypted, so use trusted networks only, and create keys without edit permission for other devices. macOS may ask to allow incoming connections the first time.
+
 ### Cursor and Continue
 
 Set the OpenAI base URL to `http://127.0.0.1:8787/v1`, use your router key as the API key, and use `auto` as the model. In Continue: provider `openai`, with `apiBase`, `apiKey` and `model`. The Setup page has copy buttons for the base URL and model.
@@ -158,7 +164,7 @@ Responses include `X-Router-Backend`, `X-Router-Model`, `X-Router-Decision-Id` a
 
 ### Responses API and session resume
 
-`POST /v1/responses` accepts a text string or an array of text messages in `input`, optional `instructions`, and `stream: true` for named SSE events. Use `response.output_text` in the OpenAI SDK. Response storage, `previous_response_id`, multimodal input and client tools are outside the supported subset.
+`POST /v1/responses` accepts a text string or an array of text messages in `input`, optional `instructions`, and `stream: true` for named SSE events. Use `response.output_text` in the OpenAI SDK. Response storage, `previous_response_id` and multimodal input are outside the supported subset. Client `tools`, `tool_choice`, `store`, `reasoning` and `service_tier` are accepted and ignored (tools set an `X-Router-Warning` header).
 
 ```python
 from uuid import uuid4
@@ -197,9 +203,10 @@ There is no `router.yaml`. The app stores its settings in SQLite inside the data
 |---|---|
 | Setup | Main model (or automatic), and which models the router may delegate to (default: all) |
 | Settings → General | Workdir allowlist and default workdir, default mode (read-only or edit), request timeout, decision-log retention, prompt/response redaction |
+| Settings → Network access | Let other devices on your network use the API (off by default; restart to apply) |
 | Settings → API keys | Create, revoke and scope keys; per-key rate limit and edit permission |
 
-Ports (`8787` API, `8788` admin) and CLI command paths can be overridden with `ROUTER_PORT`, `ROUTER_ADMIN_PORT`, `ROUTER_CLAUDE_COMMAND` and `ROUTER_CODEX_COMMAND`. The Claude adapter uses `--safe-mode` on releases that support it.
+Ports (`8787` API, `8788` admin) and CLI command paths can be overridden with `ROUTER_PORT`, `ROUTER_ADMIN_PORT`, `ROUTER_CLAUDE_COMMAND` and `ROUTER_CODEX_COMMAND`. `ROUTER_LAN=1` forces network access on for one run (useful with `npm run dev`, whose database is cleared on every launch). The Claude adapter uses `--safe-mode` on releases that support it.
 
 More: [docs/backends.md](docs/backends.md) (verified CLI flags and quirks).
 
@@ -270,6 +277,7 @@ npm run dist           # package a macOS .dmg/.zip (unsigned)
 | 403 `edit_not_permitted` | Use a key with edit permission and send `X-Mode: edit`. |
 | 429 `concurrency_limit_exceeded` | Wait for running requests to finish, or retry shortly. |
 | 409 `session_busy` | Another turn for that `X-Session-Id` is still running. |
+| Other PC can't connect | Turn on Settings → Network access and restart. Use the address shown there, allow incoming connections in the macOS prompt, and check both PCs are on the same network (guest Wi-Fi often blocks device-to-device traffic). |
 | Port in use | Set `ROUTER_PORT` / `ROUTER_ADMIN_PORT` and restart. |
 | A model id behaves like a different model | Inspect the routed model in Activity or use `router doctor --verify`. |
 

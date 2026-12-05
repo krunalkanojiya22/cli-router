@@ -10,7 +10,9 @@ const c = { red: (s: string) => `\x1b[31m${s}\x1b[0m`, green: (s: string) => `\x
 
 const USAGE = `router <command>
 
-  start [--workdir <dir>]    start the gateway (OpenAI API + admin API). The workdir is where agents run.
+  start [--workdir <dir>] [--lan]
+                             start the gateway (OpenAI API + admin API). The workdir is where agents run.
+                             --lan (or ROUTER_LAN=1) lets other devices on your network reach the API port; the admin API stays local.
   doctor [--verify]          check that Claude Code and Codex are installed and logged in; --verify runs a tiny prompt
   keys create <name> [--edit] [--rate N]
   keys list
@@ -60,7 +62,7 @@ async function start() {
   if (!process.env.ROUTER_ADMIN_TOKEN) console.log(`admin token (not persisted): ${token}`);
   const dashboardDir = process.env.ROUTER_DASHBOARD_DIR ?? path.resolve(import.meta.dirname, "../../dashboard/dist");
   const workdir = path.resolve(flag("workdir") ?? process.env.ROUTER_WORKDIR ?? process.cwd());
-  const g = await startGateway({ dataDir, adminToken: token, dashboardDir, defaults: { workdir: { default: workdir, allowedRoots: [workdir] } } });
+  const g = await startGateway({ dataDir, adminToken: token, dashboardDir, lan: has("lan") || process.env.ROUTER_LAN === "1" ? true : undefined, defaults: { workdir: { default: workdir, allowedRoots: [workdir] } } });
   console.log(`OpenAI API  ${g.apiUrl}/v1\nAdmin API   ${g.adminUrl}`);
   const main = g.cfg.main;
   if (main) console.log(`Main model  ${main.backend}/${main.id}${main.source === "auto" ? " (chosen automatically)" : ""}`);

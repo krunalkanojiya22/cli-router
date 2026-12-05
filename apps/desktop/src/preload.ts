@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld("agentRouter", {
   platform: process.platform,
   pickDirectory: (): Promise<string | null> => ipcRenderer.invoke("router:pick-directory"),
   revealData: (): Promise<void> => ipcRenderer.invoke("router:reveal-data"),
+  relaunch: (): Promise<void> => ipcRenderer.invoke("router:relaunch"),
   getGatewayStatus: () => ipcRenderer.invoke("router:status"),
 });

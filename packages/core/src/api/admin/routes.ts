@@ -13,6 +13,7 @@ import type { EventBus } from "../../observability/bus.js";
 import { route, RoutingError } from "../../routing/engine.js";
 import { resolveWorkdir, WorkdirError } from "../../runtime/workdir.js";
 import { ApiError } from "../openai/errors.js";
+import { lanAddresses } from "../../runtime/network.js";
 
 const pct = (arr: number[], p: number) => {
   if (!arr.length) return 0;
@@ -27,6 +28,7 @@ function safeEqual(a: string, b: string) {
 
 export function adminRoutes(d: {
   gw: Gateway; cfg: ConfigManager; health: HealthMonitor; store: Store; backends: Map<string, Backend>; bus: EventBus; adminToken: string; startedAt: number;
+  network: { apiHost: string; exposed: boolean; apiPort: number; lanSetting: () => boolean };
   extraOrigins?: string[];
 }) {
   const app = new Hono();
@@ -87,6 +89,15 @@ export function adminRoutes(d: {
     const pool = d.gw.pools.get(h.id);
     return { ...h, enabled: h.ready, active: pool?.active ?? 0, queued: pool?.queued ?? 0 };
   })));
+
+  // ---------- network ----------
+  // What the API port is reachable on right now, and whether the saved setting still needs a restart.
+  app.get("/network", (c) => c.json({
+    exposed: d.network.exposed,
+    pendingRestart: d.network.lanSetting() !== d.network.exposed,
+    port: d.network.apiPort,
+    addresses: d.network.exposed ? lanAddresses() : [],
+  }));
 
   // ---------- settings ----------
   app.get("/settings", (c) => c.json({ settings: d.cfg.settings, main: d.cfg.main }));

@@ -226,7 +226,7 @@ export default function Setup() {
         <div className="flex max-w-2xl flex-col gap-2">
           <CopyRow label="Base URL" value={`${gatewayUrl()}/v1`} />
           <CopyRow label="Model" value="auto" />
-          <p className="text-caption-1-regular text-text-secondary">You need an API key. <Link to="/settings?tab=keys" className="underline">Create one in Settings</Link>.</p>
+          <p className="text-caption-1-regular text-text-secondary">You need an API key. <Link to="/settings?tab=keys" className="underline">Create one in Settings</Link>. To use the router from another computer on your network, <Link to="/settings" className="underline">turn on network access</Link>.</p>
         </div>
       </Card>
     </>

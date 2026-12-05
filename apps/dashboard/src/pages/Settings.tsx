@@ -15,6 +15,48 @@ import { toast } from "@/components/base/toast/toast";
 import { Card, ErrorState, LoadingRows, Mono, PageHeader } from "@/components/ui/kit";
 import { ApiKeys } from "./Keys";
 
+/** Let other devices on the same network use the API. Only the API port opens; the admin API and dashboard stay local. */
+function NetworkAccess() {
+  const qc = useQueryClient();
+  const network = useQuery({ queryKey: ["network"], queryFn: adminApi.network });
+  const settings = useQuery({ queryKey: ["settings"], queryFn: adminApi.settings });
+  const save = useMutation({
+    mutationFn: (lan: boolean) => adminApi.saveSettings({ server: { lan } }),
+    onSuccess: (doc) => { qc.setQueryData(["settings"], doc); void qc.invalidateQueries({ queryKey: ["network"] }); },
+    onError: (error) => toast.error("Not saved", { description: (error as Error).message }),
+  });
+  if (network.isError) return <ErrorState error={network.error} onRetry={() => network.refetch()} />;
+  if (!network.data || !settings.data) return <LoadingRows rows={3} />;
+  const { exposed, pendingRestart, port, addresses } = network.data;
+  const wanted = settings.data.settings.server.lan;
+  return (
+    <Card title="Network access" description="Let other computers on the same Wi-Fi or network use the router's API. The admin dashboard always stays on this computer.">
+      <div className="flex max-w-2xl flex-col gap-3">
+        <Switch isSelected={wanted} isDisabled={save.isPending} onChange={(v) => save.mutate(v)}>Allow other devices on my network</Switch>
+        {wanted && (
+          <p role="note" className="rounded-2xl border border-border-button-default p-3 text-caption-1-regular text-text-secondary">
+            Traffic is not encrypted, and anyone on the network who has an API key can run agents on this computer. Use trusted networks only, and create keys without edit permission for other devices.
+          </p>
+        )}
+        {pendingRestart && (
+          <div role="status" className="flex flex-wrap items-center gap-3 text-caption-1-regular text-text-secondary">
+            <span>Restart the app to {wanted ? "open" : "close"} the port.</span>
+            {isDesktop && window.agentRouter?.relaunch && <Button variant="secondary" size="small" onClick={() => window.agentRouter?.relaunch?.()}>Restart now</Button>}
+          </div>
+        )}
+        {exposed && !pendingRestart && (
+          <div className="flex flex-col gap-1.5">
+            <p className="text-caption-1-regular text-text-secondary">On the other computer, use one of these as the base URL, with an API key and the model <Mono>auto</Mono>:</p>
+            {addresses.length === 0 ? <p className="text-caption-1-regular text-text-secondary">No network address was found. Check that this computer is on Wi-Fi.</p>
+              : <ul className="flex flex-col gap-1">{addresses.map((a) => <li key={a}><Mono>{`http://${a}:${port}/v1`}</Mono></li>)}</ul>}
+            <p className="text-caption-1-regular text-text-tertiary">macOS may ask to allow incoming connections the first time. Choose Allow.</p>
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 type Form = Pick<SettingsData, "mode" | "timeoutMs" | "workdir" | "logging">;
 const toForm = (s: SettingsData): Form => ({ mode: s.mode, timeoutMs: s.timeoutMs, workdir: s.workdir, logging: s.logging });
 const rootProblem = (p: string) => (!p.trim() ? "Enter a path" : !/^(~|\/)/.test(p.trim()) ? "Use an absolute path (or start with ~/)" : /\.\.(\/|$)/.test(p) ? "Parent-directory segments (..) are not allowed" : null);
@@ -90,6 +132,7 @@ function General() {
         <Button disabled={!dirty || save.isPending} onClick={() => save.mutate(form)}>{save.isPending ? "Saving…" : "Save changes"}</Button>
         <Button variant="secondary" disabled={!dirty} onClick={() => setForm(toForm(settings.data.settings))}>Discard</Button>
       </div>
+      <NetworkAccess />
     </div>
   );
 }

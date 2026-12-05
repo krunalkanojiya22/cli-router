@@ -8,6 +8,7 @@ import { CodexBackend } from "../src/backends/codex.js";
 import { FakeBackend } from "../src/backends/fake.js";
 import type { Backend } from "../src/backends/types.js";
 import { startGateway } from "../src/index.js";
+import { lanAddresses } from "../src/runtime/network.js";
 import { makeGateway, msg } from "./helpers.js";
 
 let cleanup: (() => Promise<void>)[] = [];
@@ -191,5 +192,29 @@ describe("OpenAI SDK contract", () => {
     expect(acc).toContain("sdk stream");
     await expect(client.chat.completions.create({ model: "nope", messages: [{ role: "user", content: "x" }] })).rejects.toMatchObject({ status: 404, code: "model_not_found" });
     await expect(new OpenAI({ baseURL: t.g.apiUrl + "/v1", apiKey: "bad", maxRetries: 0 }).models.list()).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe("network access", () => {
+  it("stays on loopback by default and reports a restart is needed after the setting changes", async () => {
+    const t = await boot();
+    const before: any = await (await t.admin("/network")).json();
+    expect(before).toMatchObject({ exposed: false, pendingRestart: false, addresses: [] });
+    expect((await t.admin("/settings", { method: "PUT", body: JSON.stringify({ server: { lan: true } }) })).status).toBe(200);
+    const after: any = await (await t.admin("/network")).json();
+    expect(after).toMatchObject({ exposed: false, pendingRestart: true });
+    expect((await t.admin("/settings", { method: "PUT", body: JSON.stringify({ server: { host: "0.0.0.0" } }) })).status).toBe(400); // host is not patchable
+  });
+
+  it("opens only the API port to the network when LAN access is on", async () => {
+    const t = await boot({ lan: true });
+    const info: any = await (await t.admin("/network")).json();
+    expect(info).toMatchObject({ exposed: true, pendingRestart: false });
+    expect(info.port).toBe(Number(new URL(t.g.apiUrl).port));
+    const address = lanAddresses()[0];
+    if (!address) return; // no network interface in this environment
+    expect((await fetch(`http://${address}:${info.port}/healthz`)).status).toBe(200);
+    const adminPort = new URL(t.g.adminUrl).port;
+    await expect(fetch(`http://${address}:${adminPort}/admin/api/health`, { signal: AbortSignal.timeout(2000) })).rejects.toThrow();
   });
 });

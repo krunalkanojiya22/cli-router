@@ -26,6 +26,8 @@ export const SettingsSchema = z.object({
   /** Applied at startup. */
   server: z.object({
     host: z.string().default("127.0.0.1"),
+    /** Let other devices on the local network reach the API port. The admin port always stays on `host`. Applies at startup. */
+    lan: z.boolean().default(false),
     port: z.number().int().min(0).max(65535).default(8787),
     adminPort: z.number().int().min(0).max(65535).default(8788),
   }).default({}),
@@ -39,6 +41,7 @@ export const SettingsPatchSchema = z.object({
   workdir: z.object({ default: z.string().min(1), allowedRoots: z.array(z.string()) }).partial().optional(),
   mode: ModeSchema.optional(),
   timeoutMs: z.number().int().min(1000).optional(),
+  server: z.object({ lan: z.boolean() }).partial().strict().optional(),
   logging: z.object({
     retentionDays: z.number().int().min(1),
     redactPrompts: z.boolean(),
@@ -67,7 +70,7 @@ export interface Profile {
 }
 
 export interface RouterConfig {
-  server: { host: string; port: number; adminPort: number; cors: string[]; bodyLimitBytes: number; globalMaxConcurrency: number };
+  server: { host: string; lan: boolean; port: number; adminPort: number; cors: string[]; bodyLimitBytes: number; globalMaxConcurrency: number };
   workdir: { default: string; allowedRoots: string[] };
   defaults: { mode: z.infer<typeof ModeSchema>; timeoutMs: number };
   logging: { retentionDays: number; redactPrompts: boolean; redactResponses: boolean };

@@ -39,6 +39,8 @@ node apps/gateway/bin/router.mjs doctor [--verify]
 
 **Main model.** `Settings.mainModel` (`{backend,id}` or null). If the saved backend is ready it is used (custom ids allowed). Otherwise one is picked automatically (claude-code first, then codex; recommended model or first). The only virtual model is `auto`. `routing/engine.ts` `delegate()` sends the main model a planner prompt (candidates, previous model, mode, context, task) and expects `{"model":"<backend:id>"}`; invalid or failed replies keep the main model; with one eligible candidate there is no planner call. `Settings.allowedModels` (empty = all) limits candidates and `X-Route-*` overrides in `ConfigManager.rebuild`; the main model is always kept. `X-Session-Id` pinning still applies. Aliases are `backend:modelId`.
 
+**Network access.** `Settings.server.lan` (off by default, applies at startup; `ROUTER_LAN=1` / `--lan` forces it) binds only the API port to `0.0.0.0`; the admin port always stays on loopback. `GET /admin/api/network` reports the live state and `pendingRestart`; Settings has the toggle and a Restart button (IPC `router:relaunch`). `server.host` is not patchable.
+
 **Dashboard (4 pages).** Setup (`/`), Playground, Activity (Live + History tabs), Settings (General + API keys tabs). Legacy routes redirect.
 
 **Admin API.** `GET /health`, `POST /health/refresh`, `GET /backends`, `GET/PUT /settings`, `POST /routing/simulate`, `/decisions`, `/keys`, `/requests/active`, `/events` (SSE), `/workdir/check`, `/playground/run`, `/overview`.

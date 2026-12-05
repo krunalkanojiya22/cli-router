@@ -10,7 +10,7 @@ const user = (t: string) => [{ role: "user" as const, content: t }];
 const backend = { enabled: true, maxConcurrency: 3, queueTimeoutMs: 30_000 };
 /** Two Claude Code models and one Codex model, with `claude-code:m1` as the main model. */
 const cfgOf = (): RouterConfig => ({
-  server: { host: "127.0.0.1", port: 0, adminPort: 0, cors: [], bodyLimitBytes: 1_000_000, globalMaxConcurrency: 8 },
+  server: { host: "127.0.0.1", lan: false, port: 0, adminPort: 0, cors: [], bodyLimitBytes: 1_000_000, globalMaxConcurrency: 8 },
   workdir: { default: "/tmp", allowedRoots: ["/tmp"] },
   defaults: { mode: "readonly", timeoutMs: 5000 },
   logging: { retentionDays: 30, redactPrompts: false, redactResponses: false },

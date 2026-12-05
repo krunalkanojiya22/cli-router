@@ -60,6 +60,7 @@ export class ConfigManager {
       ...s, ...patch,
       workdir: { ...s.workdir, ...patch.workdir },
       logging: { ...s.logging, ...patch.logging },
+      server: { ...s.server, ...patch.server },
     });
     this.settingsValue = this.normalize(next);
     this.store.setSetting(SETTINGS_KEY, this.settingsValue);
