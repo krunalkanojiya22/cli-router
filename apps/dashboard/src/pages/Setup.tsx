@@ -81,6 +81,11 @@ function ModelSelection({ ready, main, saved, busy, onSave }: {
     if (on) next.add(alias); else next.delete(alias);
     setPicked(next);
   };
+  const setCli = (cli: BackendHealth, on: boolean) => {
+    const next = new Set(current);
+    for (const m of cli.models) { if (on) next.add(`${cli.id}:${m.id}`); else next.delete(`${cli.id}:${m.id}`); }
+    setPicked(next);
+  };
   const save = () => {
     const chosen = new Set(current);
     if (mainAlias) chosen.add(mainAlias); // the main model is always allowed
@@ -98,7 +103,15 @@ function ModelSelection({ ready, main, saved, busy, onSave }: {
       </p>
       {ready.map((cli) => (
         <fieldset key={cli.id} className="flex flex-col gap-1.5">
-          <legend className="mb-1 text-body-medium text-text-primary">{backendLabel(cli.id)}</legend>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <legend className="text-body-medium text-text-primary">{backendLabel(cli.id)}</legend>
+            <div className="flex gap-1.5">
+              <Button variant="secondary" size="xs" aria-label={`Select all ${backendLabel(cli.id)} models`} disabled={cli.models.length === 0}
+                onClick={() => setCli(cli, true)}>Select all</Button>
+              <Button variant="secondary" size="xs" aria-label={`Clear all ${backendLabel(cli.id)} models`} disabled={cli.models.length === 0}
+                onClick={() => setCli(cli, false)}>Clear</Button>
+            </div>
+          </div>
           <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto rounded-2xl border border-border-button-default p-3">
             {cli.models.length === 0 && <p className="text-caption-1-regular text-text-secondary">No models discovered.</p>}
             {cli.models.map((m) => {
@@ -106,7 +119,7 @@ function ModelSelection({ ready, main, saved, busy, onSave }: {
               const isMain = alias === mainAlias;
               return (
                 <Checkbox key={alias} isSelected={isMain || current.has(alias)} isDisabled={isMain} onChange={(on) => toggle(alias, on)}>
-                  {m.label}{m.label !== m.id ? ` (${m.id})` : ""}{isMain ? " · main model" : ""}
+                  {m.label}{m.label.toLowerCase().includes(m.id.toLowerCase()) ? "" : ` (${m.id})`}{isMain ? " · main model" : ""}
                 </Checkbox>
               );
             })}

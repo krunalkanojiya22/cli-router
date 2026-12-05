@@ -101,6 +101,24 @@ describe("Setup", () => {
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ allowedModels: [{ backend: "claude-code", id: "opus" }] }));
   });
 
+  it("selects or clears every model of one CLI, but never the main model", async () => {
+    const user = userEvent.setup();
+    renderSetup();
+    await screen.findByText(/All 2 models are enabled/);
+    await user.click(screen.getByRole("button", { name: "Clear all Claude Code models" }));
+    expect(screen.getByText(/1 of 2 models are enabled/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Opus/ })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Haiku/ })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Select all Claude Code models" }));
+    expect(screen.getByText(/All 2 models are enabled/)).toBeInTheDocument();
+  });
+
+  it("does not repeat the model ID when the label already contains it", async () => {
+    renderSetup();
+    await screen.findByText(/All 2 models are enabled/);
+    expect(screen.getByRole("checkbox", { name: "Haiku" })).toBeInTheDocument();
+  });
+
   it("returns to every model", async () => {
     const user = userEvent.setup();
     settings.mockResolvedValue(settingsDoc(null, [{ backend: "claude-code", id: "opus" }]));
