@@ -52,6 +52,7 @@ Real `claude` (2.1.336) and `codex` (0.174.0) adapters were smoke-tested with a 
 3. Dashboard bundle: main chunk ~720 kB; split vendor chunks.
 4. Optional: sort the Claude model list (aliases first, then IDs by family/version); discovery verified by hand, alias resolution is not.
 5. Optional: start-at-login option for the tray app.
+6. Remove the Models and Virtual models tables, including their add, edit, and delete controls, from the dashboard. Keep the primary model selector and Auto routing available.
 
 ## Gotchas learned
 - `claude --model haiku` output reported a different model in the stream. Inspect actual model behavior in Decisions or use `router doctor --verify`.
