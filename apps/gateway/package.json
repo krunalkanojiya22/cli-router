@@ -1,13 +1,19 @@
 {
   "name": "@agent-router/gateway",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "type": "module",
-  "bin": { "router": "./bin/router.mjs" },
+  "bin": {
+    "router": "./bin/router.mjs"
+  },
   "scripts": {
     "dev": "tsx watch src/cli.ts start",
     "start": "tsx src/cli.ts start",
     "typecheck": "tsc --noEmit -p ."
   },
-  "dependencies": { "@agent-router/core": "*", "@agent-router/schema": "*" }
+  "dependencies": {
+    "@agent-router/core": "*",
+    "@agent-router/schema": "*"
+  }
 }

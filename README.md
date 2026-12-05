@@ -1,8 +1,27 @@
+<div align="center">
+
 # Agent Router
 
-**An OpenAI-compatible gateway for your local coding agents, packaged as a macOS desktop app.**
+**One OpenAI-compatible endpoint for all your local coding agents.**
 
-Point Cursor, Continue, the OpenAI SDK or `curl` at Agent Router and use the model `auto`. The router checks that your **Claude Code** and **Codex CLI** installs are present and logged in, then a **main model** that you choose (or that is picked for you) reads each request and delegates it to the best-fit model your CLIs offer. The result comes back in standard OpenAI format. There is no config file to write: setup is a single dashboard page, and a built-in Activity view shows why every request went where it did.
+Use Claude Code and Codex CLI models through a single API. A main model reads each request and sends it to the best-fit model you already have, on your own logins.
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Node](https://img.shields.io/badge/node-%3E%3D22-brightgreen)
+![Platform](https://img.shields.io/badge/desktop-macOS%20first-lightgrey)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+</div>
+
+<p align="center">
+  <img src="docs/screenshots/setup.png" alt="Agent Router Setup page: CLI status, main model and the models the router may use" width="820">
+</p>
+
+Point Cursor, Continue, the OpenAI SDK or `curl` at Agent Router and use the model `auto`. The router checks that your **Claude Code** and **Codex CLI** installs are present and logged in. A **main model** that you choose (or that is picked for you) then reads each request and delegates it to the best-fit model your CLIs offer, so small questions go to fast cheap models and hard tasks go to strong ones. The answer comes back in standard OpenAI format, and a built-in Activity view shows why every request went where it did.
+
+There is no config file to write. Setup is one dashboard page.
+
+> **Not affiliated with Anthropic or OpenAI.** Agent Router drives the official `claude` and `codex` command-line tools that you install and log in to yourself. It does not store or proxy your credentials. You are responsible for following each provider's terms of use.
 
 ```
  Cursor / Continue / OpenAI SDK / curl
@@ -23,11 +42,10 @@ Point Cursor, Continue, the OpenAI SDK or `curl` at Agent Router and use the mod
                 ▼   OpenAI-format response + x_router decision
 ```
 
-macOS first (Electron). The same gateway also runs headless with `router start`.
-
 ## Contents
 
 - [Features](#features)
+- [Screenshots](#screenshots)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Using the gateway](#using-the-gateway)
@@ -39,23 +57,59 @@ macOS first (Electron). The same gateway also runs headless with `router start`.
 - [Development](#development)
 - [Troubleshooting](#troubleshooting)
 - [Status and roadmap](#status-and-roadmap)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Features
 
-- **Drop-in OpenAI API.** `/v1/chat/completions` (streaming and non-streaming), a text subset of `/v1/responses`, and `/v1/models`. Existing SDKs and editors work by changing the base URL.
-- **Zero config files.** Settings live in the app's SQLite database with sensible defaults. Installed CLIs, login state and model catalogs are discovered automatically.
-- **Main-model delegation.** One main model decides which model handles each request. Pick it on the Setup page or let the router choose.
+**Routing**
+
+- **Main-model delegation.** One model decides which model handles each request. Pick it on the Setup page or let the router choose.
 - **Two backends.** Run requests through Claude Code or Codex. One ready CLI is enough.
+- **Choose which models may be used.** Limit delegation to the models you tick. Fewer models mean a cheaper, faster routing call.
+- **Automatic discovery.** Installed CLIs, login state and model catalogs are detected at runtime and re-checked every minute. No model ids are hardcoded.
+- **Overrides.** Pin a backend or model per request with headers, or with a `provider/model` name.
+- **Effort and speed.** Reasoning effort goes straight to the CLI that runs the task. A Codex-only `fast` setting uses the Fast tier, and `standard` is the default.
 - **Safe fallback.** If a backend fails before any output has streamed, the router moves to the next model. In edit mode it only falls back before any tool has run.
+
+**API**
+
+- **Drop-in OpenAI API.** `/v1/chat/completions` (streaming and non-streaming), a text subset of `/v1/responses`, and `/v1/models`. Existing SDKs and editors work by changing the base URL.
 - **Persistent conversations.** Reuse an `X-Session-Id` to keep context across model switches and restarts.
+- **Use it from other computers.** Optionally open the API port to your local network. The admin dashboard always stays on your machine.
+
+**Visibility**
+
+- **Explainable.** Every decision stores the chosen model, the reason, fallbacks, timing, token usage and cost, and is returned in the response as `x_router`.
+- **Live and history views.** See requests in flight (and cancel them), search past decisions, export CSV or JSON, replay as cURL.
+
+**Safety and operations**
+
 - **Read-only by default.** Edit mode needs both an explicit request and a key that is allowed to edit. Workdirs are checked against an allowlist using real paths.
-- **Explainable.** Every decision stores the chosen model, the reason, fallbacks, timing and token usage, and is returned in the response as `x_router`.
-- **Desktop app.** Tray-resident, admin token in the OS keychain, four-page dashboard.
-- **Operable.** Per-key rate limits, global and per-backend concurrency pools (429 when full), client abort kills the child process, Prometheus metrics, health and readiness endpoints.
+- **Operable.** Per-key rate limits, concurrency pools (429 when full), client abort kills the child process, Prometheus metrics, health and readiness endpoints.
+- **Desktop app.** Tray-resident, admin token in the OS keychain, dark and light themes. It can also run headless with `router start`.
+
+## Screenshots
+
+**Playground**: send a prompt and see which model the main model chose.
+
+![Playground](docs/screenshots/playground.png)
+
+**Activity**: every request, with the chosen model, latency, tokens, cost and status.
+
+![Activity history](docs/screenshots/activity.png)
+
+**Settings**: workdir allowlist, execution defaults, privacy and network access.
+
+![Settings](docs/screenshots/settings.png)
+
+**Dark mode** follows your system theme.
+
+![Setup in dark mode](docs/screenshots/setup-dark.png)
 
 ## Requirements
 
-- macOS (the desktop app). The headless gateway needs only Node.
+- macOS for the desktop app (Windows and Linux builds are configured but untested). The headless gateway needs only Node.
 - Node.js 22 or newer.
 - At least one of these, installed and logged in:
   - `claude` (Claude Code CLI): `npm install -g @anthropic-ai/claude-code`, then `claude auth login`
@@ -77,6 +131,21 @@ npm run dev
 On first launch the **Setup** page checks `claude` and `codex`, shows which are installed and logged in, and picks a main model for you. Change it any time. Then create an API key under **Settings → API keys** to connect a client.
 
 Closing the window leaves the gateway running. Use the menu bar icon to reopen the dashboard or quit.
+
+### Build an installable app
+
+```bash
+npm run dist:mac      # unsigned .dmg + .zip
+npm run dist:win      # unsigned installer + .zip (build on Windows)
+npm run dist:linux    # AppImage + .deb (build on Linux)
+```
+
+Output goes to `apps/desktop/release`. Builds are **unsigned**, so the first launch is blocked by the OS:
+
+- **macOS:** right-click the app and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Agent Router.app"`.
+- **Windows:** SmartScreen shows "unknown publisher". Choose More info → Run anyway.
+
+Build each package on its own OS, because the SQLite native module is compiled per platform. Only the macOS build has been run so far.
 
 ### Start hidden
 
@@ -139,17 +208,17 @@ const client = new OpenAI({
 });
 ```
 
-### From another computer on your network
-
-By default everything listens on `127.0.0.1`, so only this computer can reach it. To use the router from another PC on the same Wi-Fi, open **Settings → Network access**, switch on **Allow other devices on my network**, and restart the app. The page then lists the base URLs to use, such as `http://192.168.1.20:8787/v1`, together with an API key and the model `auto`. Headless: `router start --lan` or `ROUTER_LAN=1`.
-
-Only the API port opens. The admin dashboard (`:8788`) stays on this computer. Traffic is not encrypted, so use trusted networks only, and create keys without edit permission for other devices. macOS may ask to allow incoming connections the first time.
-
 ### Cursor and Continue
 
 Set the OpenAI base URL to `http://127.0.0.1:8787/v1`, use your router key as the API key, and use `auto` as the model. In Continue: provider `openai`, with `apiBase`, `apiKey` and `model`. The Setup page has copy buttons for the base URL and model.
 
 Tools defined by the client are ignored (the response carries `X-Router-Warning`). The agent CLI uses its own tools.
+
+### From another computer on your network
+
+By default everything listens on `127.0.0.1`, so only this computer can reach it. To use the router from another PC on the same Wi-Fi, open **Settings → Network access**, switch on **Allow other devices on my network**, and restart the app. The page then lists the base URLs to use, such as `http://192.168.1.20:8787/v1`, together with an API key and the model `auto`. Headless: `router start --lan` or `ROUTER_LAN=1`.
+
+Only the API port opens. The admin dashboard (`:8788`) stays on this computer. Traffic is not encrypted, so use trusted networks only, and create keys without edit permission for other devices. macOS may ask to allow incoming connections the first time.
 
 ### Request headers
 
@@ -183,8 +252,6 @@ Send the same UUID and API key on every turn, including the first. The header wo
 
 The gateway saves text turns and tool activity summaries in SQLite. It reuses the CLI session when the same model handles the next turn, and sends a bounded handoff when the main model switches models. Router session history expires after the configured retention period of inactivity. Calls without the header remain ephemeral.
 
-**Activity** shows the chosen route, why it was chosen, routing-pass usage when reported, and whether the router resumed a CLI session or sent a conversation handoff.
-
 ### Other endpoints
 
 `GET /v1/models`, `/healthz`, `/readyz` and `/metrics` (Prometheus).
@@ -196,6 +263,8 @@ The gateway saves text turns and tool activity summaries in SQLite. It reuses th
 3. **Overrides.** `X-Route-Backend`, `X-Route-Model` or `provider/model` skip delegation. A pinned `X-Session-Id` conversation keeps its context.
 4. **Delegation.** The main model gets the task, short conversation context, the mode and the list of eligible models, and replies with the one that should run it. If it fails or answers badly, the main model handles the task itself. With only one eligible model there is no extra call.
 5. **Execution.** The chosen backend runs under its concurrency pool. On failure before output, the router tries a fallback on a different backend where possible.
+
+Delegation adds one model call when several models are eligible. Cost shown in Activity includes both that call and the run, when the CLI reports it (Codex does not always report cost).
 
 Details: [docs/routing.md](docs/routing.md).
 
@@ -218,12 +287,12 @@ More: [docs/backends.md](docs/backends.md) (verified CLI flags and quirks).
 
 | Page | What it does |
 |---|---|
-| Setup | CLI install and login status, main model picker, and copy-ready client connection details. |
+| Setup | CLI install and login status, main model picker, allowed models, and copy-ready client connection details. |
 | Playground | Send a message and see the response and routing decision. |
-| Activity | **Live**: requests in flight (cancel kills the child process). **History**: searchable decisions with an evidence drawer, CSV and JSON export, and cURL replay. |
-| Settings | Workdir allowlist, execution defaults, privacy, and API keys (secrets are shown once). |
+| Activity | **Live**: requests in flight (cancel kills the child process). **History**: searchable decisions with cost, an evidence drawer, CSV and JSON export, and cURL replay. |
+| Settings | Workdir allowlist, execution defaults, privacy, network access, and API keys (secrets are shown once). |
 
-The dashboard is built with [BoardUI](https://www.boardui.com) components, and charts use Recharts with BoardUI chart tokens. It follows the system light and dark theme. History and Live tables are virtualized and keep headers visible while scrolling; use **Load more** in History for older records.
+The dashboard is built with [BoardUI](https://www.boardui.com) components, and charts use Recharts. It follows the system light and dark theme.
 
 ## Security model
 
@@ -231,10 +300,13 @@ The dashboard is built with [BoardUI](https://www.boardui.com) components, and c
 - **Workdir allowlist.** Paths are resolved with `realpath`, so traversal and symlink escapes are rejected.
 - **Process hygiene.** Backends run with argument arrays only (no shell), the prompt goes over stdin, and the environment is minimal. Abort and timeout send SIGTERM and then SIGKILL.
 - **Keys.** API keys are stored as salted SHA-256 hashes and shown once. Each key has its own rate limit.
-- **Admin separation.** The admin API uses its own token, kept in the OS keychain (Electron `safeStorage`) and injected into the renderer through a sandboxed preload. Everything binds to loopback.
+- **Admin separation.** The admin API uses its own token, kept in the OS keychain (Electron `safeStorage`) and injected into the renderer through a sandboxed preload. The admin port always binds to loopback.
+- **Network.** Loopback only by default. Optional LAN access opens just the API port and has no TLS, so put TLS in front of it for anything beyond a trusted network.
 - **Privacy.** Prompts and responses can be redacted from stored decisions, and decisions expire after the retention period.
 
-Details: [docs/security.md](docs/security.md). Architecture: [docs/architecture.md](docs/architecture.md).
+The gateway is not a sandbox: in edit mode the agent can change files inside the workdir, and anyone holding an edit-permitted key can drive that. Details: [docs/security.md](docs/security.md). Architecture: [docs/architecture.md](docs/architecture.md).
+
+To report a vulnerability, please do not open a public issue; see [CONTRIBUTING.md](CONTRIBUTING.md#ways-to-help).
 
 ## Project layout
 
@@ -259,16 +331,13 @@ npm test               # backend (vitest) and dashboard component tests
 npm run lint
 npm run typecheck
 npm run ci             # native:node → lint → typecheck → test → build → Electron E2E → native:node
-npm run dist:mac       # unsigned .dmg + .zip   (also dist:win, dist:linux; plain `dist` builds for this OS)
 ```
-
-**Builds are unsigned** on all three platforms (`dist:mac` → dmg/zip, `dist:win` → nsis/zip, `dist:linux` → AppImage/deb; output in `apps/desktop/release`). Build each on its own OS: the SQLite native module is compiled per platform. The first launch of an unsigned macOS app is blocked by Gatekeeper: right-click the app and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Agent Router.app"`. Windows SmartScreen shows a similar "unknown publisher" prompt (More info → Run anyway). Only the macOS build has been run so far.
 
 **Native module.** `better-sqlite3` is compiled per runtime. Tests and the headless CLI need `npm run native:node`; the desktop app and E2E need `npm run native:electron`. `npm run dev`, `test:e2e`, `dist` and `ci` handle this for you. A `NODE_MODULE_VERSION` error means the other build is active.
 
 **Tests cover** CLI health and model discovery, main-model resolution and delegation, the OpenAI SDK contract, Responses API and session resume, adapter output parsing against recorded CLI fixtures, and the safety invariants (workdir traversal and symlinks, edit-mode gating, abort killing the child process). The Electron E2E tests cover the Setup flow, main-model persistence, startup on a fresh database, key creation, a Playground run, Activity, keyboard navigation, theme persistence and background launch.
 
-**UI rules.** Use BoardUI components (`npx boardui@latest add <name> --yes` from `apps/dashboard`), semantic colour tokens and `cx()`. See `apps/dashboard/AGENTS.md`. Contributor and agent notes live in [AGENTS.md](AGENTS.md).
+**UI rules.** Use BoardUI components (`npx boardui@latest add <name> --yes` from `apps/dashboard`), semantic colour tokens and `cx()`. See `apps/dashboard/AGENTS.md`. Architecture and decision notes for contributors and coding agents live in [AGENTS.md](AGENTS.md).
 
 ## Troubleshooting
 
@@ -286,16 +355,30 @@ npm run dist:mac       # unsigned .dmg + .zip   (also dist:win, dist:linux; plai
 | Other PC can't connect | Turn on Settings → Network access and restart. Use the address shown there, allow incoming connections in the macOS prompt, and check both PCs are on the same network (guest Wi-Fi often blocks device-to-device traffic). |
 | Port in use | Set `ROUTER_PORT` / `ROUTER_ADMIN_PORT` and restart. |
 | A model id behaves like a different model | Inspect the routed model in Activity or use `router doctor --verify`. |
+| App won't open (unsigned build) | See [Build an installable app](#build-an-installable-app) for the Gatekeeper and SmartScreen steps. |
 
 ## Status and roadmap
 
 Working today: the gateway, main-model delegation, both CLI adapters, resumable sessions, the four-page dashboard, and the Electron app with tray and background launch.
 
-Known gaps:
+Known gaps (good places to contribute):
 
+- Windows and Linux builds are configured but untested, and every build is unsigned.
+- No app icon yet.
 - Usage and cost are best effort. `usage_estimated` is true when the CLI doesn't report them.
-- Builds are unsigned on every platform (see Development), and the app has no icon yet. Windows and Linux builds are configured but untested.
 - CLI command path changes need a restart.
 - The dashboard's main chunk is about 717 kB and could be split.
 - The Claude model list isn't sorted.
 - No start-at-login option yet.
+
+## Contributing
+
+Contributions are welcome: bug reports, fixes, docs, and testing on Windows and Linux. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the project rules and the pull request checklist. For larger changes, please open an issue first.
+
+```bash
+npm install && npm run ci
+```
+
+## License
+
+Agent Router is free and open source under the [MIT License](LICENSE). You may use, copy, modify, merge, publish, distribute, sublicense and sell it, including for commercial use, as long as the copyright and license notice stay with it. The software is provided as is, without warranty.
