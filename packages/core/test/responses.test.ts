@@ -51,9 +51,12 @@ describe("main model delegation", () => {
       async *run(req): AsyncIterable<BackendEvent> {
         calls.push(req);
         if (req.routeOnly) {
-          yield { type: "usage", promptTokens: 100, completionTokens: 8, estimated: false };
+          yield { type: "usage", promptTokens: 100, completionTokens: 8, costUsd: 0.01, estimated: false };
           yield { type: "final", text: JSON.stringify({ model: choice }) };
-        } else yield { type: "final", text: req.model, sessionId: req.sessionId ?? randomUUID() };
+        } else {
+          yield { type: "usage", promptTokens: 10, completionTokens: 2, costUsd: 0.02, estimated: false };
+          yield { type: "final", text: req.model, sessionId: req.sessionId ?? randomUUID() };
+        }
       },
     };
     const t = await boot({ backends: new Map([["fake", backend]]) });
@@ -62,6 +65,8 @@ describe("main model delegation", () => {
     expect(first.status).toBe(200);
     const decision = first.headers.get("x-router-decision-id")!;
     expect(t.g.store.getDecision(decision)?.details).toMatchObject({ plannerUsage: { promptTokens: 100 }, reason: "Main model delegated to fake:model-b" });
+    // The recorded cost is the run plus the main model's routing call.
+    expect(t.g.store.getDecision(decision)?.costUsd).toBeCloseTo(0.03, 6);
     expect(calls[0]).toMatchObject({ routeOnly: true, model: "model-a", mode: "readonly" });
     expect(calls[0]!.sessionId).toBeUndefined();
     expect(calls[0]!.workdir).not.toBe(t.work);

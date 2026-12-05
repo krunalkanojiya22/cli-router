@@ -35,6 +35,8 @@ export function DecisionHistory() {
     getNextPageParam: (p) => p.nextCursor ?? undefined,
   });
   const items = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data]);
+  const priced = items.filter((d) => d.costUsd != null);
+  const totalCost = priced.reduce((sum, d) => sum + (d.costUsd ?? 0), 0);
 
   const exportCsv = () => {
     const cols = ["id", "createdAt", "keyName", "backend", "model", "type", "complexity", "confidence", "mode", "status", "latencyMs", "promptTokens", "completionTokens", "costUsd", "error"] as const;
@@ -55,6 +57,11 @@ export function DecisionHistory() {
           <Select aria-label="Backend" selectedKey={backend} onSelectionChange={(k) => setBackend(String(k))} size="sm">{["all", "claude-code", "codex"].map((s) => <SelectItem key={s} id={s} textValue={s === "all" ? "Any backend" : backendLabel(s)}>{s === "all" ? "Any backend" : backendLabel(s)}</SelectItem>)}</Select>
           <Select aria-label="Time range" selectedKey={range} onSelectionChange={(k) => setRange(String(k))} size="sm">{Object.keys(RANGE).map((s) => <SelectItem key={s} id={s} textValue={s}>{s === "all" ? "All time" : `Last ${s}`}</SelectItem>)}</Select>
         </div>
+        {items.length > 0 && (
+          <p className="px-5 pb-3 text-caption-1-regular text-text-secondary">
+            {usd(totalCost)} across {priced.length} of {items.length} loaded requests. Requests without a reported cost (for example Codex) are not counted.
+          </p>
+        )}
         {query.isError ? <ErrorState error={query.error} onRetry={() => query.refetch()} /> : query.isLoading ? <div className="p-5"><LoadingRows rows={6} /></div> : !items.length ? <EmptyState title="No decisions match" description="Adjust the filters or send a request." /> : (
           <>
             <VirtualizedTable key={JSON.stringify([q, status, range, backend])} aria-label="Decisions"
@@ -63,7 +70,7 @@ export function DecisionHistory() {
                 <TableColumn isRowHeader minWidth={128}>Time</TableColumn><TableColumn minWidth={70}>Key</TableColumn>
                 <TableColumn minWidth={122}>Backend / model</TableColumn>
                 <TableColumn minWidth={88}>Type</TableColumn><TableColumn minWidth={62}>Latency</TableColumn>
-                <TableColumn minWidth={60}>Tokens</TableColumn><TableColumn minWidth={68}>Status</TableColumn>
+                <TableColumn minWidth={60}>Tokens</TableColumn><TableColumn minWidth={58}>Cost</TableColumn><TableColumn minWidth={68}>Status</TableColumn>
               </TableHeader>
               <TableBody items={items}>
                 {(d) => (
@@ -77,6 +84,7 @@ export function DecisionHistory() {
                     </TableCell>
                     <TableCell className="tabular-nums">{ms(d.latencyMs)}</TableCell>
                     <TableCell className="tabular-nums">{num((d.promptTokens ?? 0) + (d.completionTokens ?? 0))}{d.usageEstimated ? "~" : ""}</TableCell>
+                    <TableCell className="tabular-nums">{usd(d.costUsd)}</TableCell>
                     <TableCell><StatusChip status={d.status} /></TableCell>
                   </TableRow>)}
               </TableBody>
@@ -124,7 +132,7 @@ function DecisionDrawer({ id, onClose }: { id: string | null; onClose: () => voi
                 </Section>
                 <Section title="Features"><Pre>{JSON.stringify(d.details?.features, null, 2)}</Pre></Section>
                 <Section title="Tool activity">{d.details?.toolActivity?.length ? <ul>{d.details.toolActivity.map((t: any, i: number) => <li key={i} className="text-body-regular text-text-secondary"><Mono>{t.tool}</Mono> {t.summary}</li>)}</ul> : <p className="text-body-regular text-text-tertiary">None.</p>}</Section>
-                <p className="text-caption-1-regular text-text-tertiary">{ms(d.latencyMs)} · {num(d.promptTokens)} in / {num(d.completionTokens)} out{d.usageEstimated ? " (estimated)" : ""} · {usd(d.costUsd)}</p>
+                <p className="text-caption-1-regular text-text-tertiary">{ms(d.latencyMs)} · {num(d.promptTokens)} in / {num(d.completionTokens)} out{d.usageEstimated ? " (estimated)" : ""} · {d.costUsd == null ? "cost not reported by the CLI" : `${usd(d.costUsd)} total, including the routing call`}</p>
               </TabPanel>
               <TabPanel id="io" className="flex flex-col gap-4 pt-4">
                 <Button variant="secondary" size="small" onClick={() => setRedact((r) => !r)}>{redact ? "Show contents" : "Redact contents"}</Button>

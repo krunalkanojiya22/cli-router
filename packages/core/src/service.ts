@@ -281,7 +281,10 @@ export class Gateway {
       decision.status = status; decision.error = error; decision.latencyMs = Date.now() - started;
       decision.promptTokens = usage.p ?? estimateTokens(prompt);
       decision.completionTokens = usage.c ?? estimateTokens(text);
-      decision.usageEstimated = usage.est; decision.costUsd = usage.cost ?? null;
+      decision.usageEstimated = usage.est;
+      // Total cost: the run plus the main model's routing call. Null only when neither reported a cost.
+      const routingCost = (decision.details as { plannerUsage?: { costUsd?: number } } | undefined)?.plannerUsage?.costUsd;
+      decision.costUsd = usage.cost == null && routingCost == null ? null : (usage.cost ?? 0) + (routingCost ?? 0);
       decision.details = {
         ...(decision.details as object), fallbacksTried: tried, toolActivity: tools, memory,
         responsePreview: cfg.logging.redactResponses ? "[redacted]" : text.slice(0, 2000),
