@@ -100,6 +100,18 @@ export class ConfigManager {
     }
     this.mainValue = main;
 
+    // Limit routing to the models the user selected. The main model always stays so it can keep a task itself.
+    if (s.allowedModels.length) {
+      const wanted = new Set(s.allowedModels.filter((m) => ready.some((h) => h.id === m.backend)).map((m) => modelAlias(m.backend, m.id)));
+      if (main) wanted.add(main.alias);
+      for (const alias of Object.keys(models)) if (!wanted.has(alias)) delete models[alias];
+      // Like the main model, a selected custom id stays usable even if discovery did not list it.
+      for (const m of s.allowedModels) {
+        const alias = modelAlias(m.backend, m.id);
+        if (wanted.has(alias) && ready.some((h) => h.id === m.backend)) models[alias] ??= { backend: m.backend, id: m.id };
+      }
+    }
+
     this.current = {
       server: { ...s.server, cors: [], bodyLimitBytes: this.limits.bodyLimitBytes ?? 2_000_000, globalMaxConcurrency: 8 },
       workdir: s.workdir,

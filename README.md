@@ -195,7 +195,7 @@ There is no `router.yaml`. The app stores its settings in SQLite inside the data
 
 | Where | Setting |
 |---|---|
-| Setup | Main model (or automatic) |
+| Setup | Main model (or automatic), and which models the router may delegate to (default: all) |
 | Settings → General | Workdir allowlist and default workdir, default mode (read-only or edit), request timeout, decision-log retention, prompt/response redaction |
 | Settings → API keys | Create, revoke and scope keys; per-key rate limit and edit permission |
 

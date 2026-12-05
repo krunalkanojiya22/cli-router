@@ -9,6 +9,8 @@ import { ModeSchema } from "./routing.js";
 export const SettingsSchema = z.object({
   /** The model that reads each request and delegates to the best-fit model. Null = pick one automatically. */
   mainModel: z.object({ backend: z.string().min(1), id: z.string().min(1) }).nullable().default(null),
+  /** Models the router may delegate to or route to. Empty = every discovered model. The main model is always allowed. */
+  allowedModels: z.array(z.object({ backend: z.string().min(1), id: z.string().min(1) })).default([]),
   workdir: z.object({
     default: z.string().min(1),
     allowedRoots: z.array(z.string()).default([]),
@@ -33,6 +35,7 @@ export type Settings = z.infer<typeof SettingsSchema>;
 /** Partial update accepted by `PUT /admin/api/settings`. Nested objects are merged one level deep. */
 export const SettingsPatchSchema = z.object({
   mainModel: SettingsSchema.shape.mainModel.optional(),
+  allowedModels: SettingsSchema.shape.allowedModels.optional(),
   workdir: z.object({ default: z.string().min(1), allowedRoots: z.array(z.string()) }).partial().optional(),
   mode: ModeSchema.optional(),
   timeoutMs: z.number().int().min(1000).optional(),

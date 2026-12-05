@@ -29,8 +29,8 @@ const codexMissing: BackendHealth = {
   error: "Codex CLI was not found.", hint: "Install it with `npm install -g @openai/codex`.",
 };
 const main = { backend: "claude-code", id: "opus", alias: "claude-code:opus", source: "auto" as const };
-const settingsDoc = (mainModel: { backend: string; id: string } | null) => ({
-  settings: { mainModel, workdir: { default: "/w", allowedRoots: ["/w"] }, mode: "readonly", timeoutMs: 600_000, logging: { retentionDays: 30, redactPrompts: false, redactResponses: false }, server: { host: "127.0.0.1", port: 8787, adminPort: 8788 } },
+const settingsDoc = (mainModel: { backend: string; id: string } | null, allowedModels: { backend: string; id: string }[] = []) => ({
+  settings: { mainModel, allowedModels, workdir: { default: "/w", allowedRoots: ["/w"] }, mode: "readonly", timeoutMs: 600_000, logging: { retentionDays: 30, redactPrompts: false, redactResponses: false }, server: { host: "127.0.0.1", port: 8787, adminPort: 8788 } },
   main,
 });
 
@@ -86,6 +86,28 @@ describe("Setup", () => {
     await waitFor(() => expect(auto).toBeEnabled());
     await user.click(auto);
     await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ mainModel: null }));
+  });
+
+  it("lets the user limit routing to selected models, and always keeps the main model", async () => {
+    const user = userEvent.setup();
+    renderSetup();
+    expect(await screen.findByText(/All 2 models are enabled/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: /Opus.*main model/ })).toBeDisabled();
+    const save = screen.getByRole("button", { name: "Save selection" });
+    expect(save).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: /Haiku/ }));
+    expect(screen.getByText(/1 of 2 models are enabled/)).toBeInTheDocument();
+    await user.click(save);
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ allowedModels: [{ backend: "claude-code", id: "opus" }] }));
+  });
+
+  it("returns to every model", async () => {
+    const user = userEvent.setup();
+    settings.mockResolvedValue(settingsDoc(null, [{ backend: "claude-code", id: "opus" }]));
+    renderSetup();
+    expect(await screen.findByText(/1 of 2 models are enabled/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Use all models" }));
+    await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ allowedModels: [] }));
   });
 
   it("re-checks the CLIs on request", async () => {

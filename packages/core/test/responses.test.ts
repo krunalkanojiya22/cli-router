@@ -93,6 +93,28 @@ describe("main model delegation", () => {
     expect(fake.requests).toHaveLength(1);
   });
 
+  it("limits routing and overrides to the selected models, and always keeps the main model", async () => {
+    const fake = new RecordingBackend({ models: ["model-a", "model-b", "model-c"] });
+    const t = await boot({ backends: new Map([["fake", fake]]), settings: { allowedModels: [{ backend: "fake", id: "model-c" }] } });
+    expect((await t.post(msg("hello"))).status).toBe(200);
+    const prompt = fake.planner[0]!.prompt;
+    expect(prompt).toContain('"fake:model-a"'); // the main model is always allowed
+    expect(prompt).toContain('"fake:model-c"');
+    expect(prompt).not.toContain('"fake:model-b"');
+    expect((await t.post(msg("x"), { "X-Route-Model": "model-b" })).status).toBe(400);
+    expect((await t.post(msg("x"), { "X-Route-Model": "model-c" })).status).toBe(200);
+    t.g.cfg.updateSettings({ allowedModels: [] });
+    expect((await t.post(msg("x"), { "X-Route-Model": "model-b" })).status).toBe(200);
+  });
+
+  it("makes no routing call when only the main model is selected", async () => {
+    const fake = new RecordingBackend({ models: ["model-a", "model-b"] });
+    const t = await boot({ backends: new Map([["fake", fake]]), settings: { allowedModels: [{ backend: "fake", id: "model-a" }] } });
+    expect((await t.post(msg("only the main model"))).status).toBe(200);
+    expect(fake.planner).toHaveLength(0);
+    expect(fake.requests[0]).toMatchObject({ model: "model-a" });
+  });
+
   it("offers the main model every ready model with its description, and a main model that cannot take images steps aside", async () => {
     const fake = new RecordingBackend();
     const t = await boot({ backends: new Map([["fake", fake]]) });

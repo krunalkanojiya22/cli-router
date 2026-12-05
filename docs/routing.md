@@ -2,7 +2,7 @@
 
 Pipeline (`packages/core/src/routing/engine.ts`):
 
-1. **Health and candidates.** `HealthMonitor` supplies the ready CLIs and the models each one offers. Every discovered model is a candidate, addressed as `backend:modelId` (for example `claude-code:haiku`). If no CLI is ready the request fails with `503 no_backend_ready`.
+1. **Health and candidates.** `HealthMonitor` supplies the ready CLIs and the models each one offers. Every discovered model is a candidate, unless the user limited the list with the `allowedModels` setting (Setup → Models the router may use; empty means all). The main model is always allowed, and overrides can only reach allowed models. Candidates are addressed as `backend:modelId` (for example `claude-code:haiku`). If no CLI is ready the request fails with `503 no_backend_ready`.
 2. **Main model.** Resolved by `ConfigManager`: the saved `mainModel` setting if its CLI is ready (custom IDs are allowed even when undiscovered), otherwise an automatic pick (Claude Code first, then Codex; the recommended model or the first one). The Setup page shows which applies.
 3. **Overrides** short-circuit delegation: `X-Route-Backend`, `X-Route-Model`, or a model name like `codex/gpt-x`. An override must name a discovered model, so the CLI catalogs are the allowlist.
 4. **Eligibility.** Candidates are filtered for the request, for example models that cannot take images are dropped when the request has images. If only one candidate is eligible the router uses it and makes no planner call.
