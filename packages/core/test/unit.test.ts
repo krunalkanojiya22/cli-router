@@ -282,12 +282,13 @@ describe("effort and speed hints", () => {
     for (const bad of ["turbo", "", 3, null, undefined, "high; rm -rf /"]) expect(parseEffort(bad)).toBeUndefined();
   });
 
-  it("reads speed from `speed` first, then the priority service tier", () => {
+  it("defaults to standard speed and only goes fast when asked", () => {
     expect(parseSpeed("fast")).toBe("fast");
     expect(parseSpeed(undefined, "priority")).toBe("fast");
-    expect(parseSpeed("standard", "priority")).toBeUndefined();
-    expect(parseSpeed(undefined, "flex")).toBeUndefined();
-    expect(parseSpeed(undefined)).toBeUndefined();
+    expect(parseSpeed("standard", "priority")).toBe("standard");
+    expect(parseSpeed(undefined, "flex")).toBe("standard");
+    expect(parseSpeed("turbo")).toBe("standard");
+    expect(parseSpeed(undefined)).toBe("standard");
   });
 
   it("gives each CLI a level it accepts", () => {
@@ -295,13 +296,20 @@ describe("effort and speed hints", () => {
     expect(claude("high")).toEqual(expect.arrayContaining(["--effort", "high"]));
     expect(claude("max")).toEqual(expect.arrayContaining(["--effort", "max"]));
     expect(claude("minimal")).toEqual(expect.arrayContaining(["--effort", "low"]));
+    expect(claude("ultra")).toEqual(expect.arrayContaining(["--effort", "max"]));
+    expect(buildClaudeArgs({ ...base, speed: "fast" }).join(" ")).not.toMatch(/fast|tier|priority/); // Claude Code has no speed setting
     expect(buildClaudeArgs(base)).not.toContain("--effort");
     expect(buildClaudeArgs({ ...base, effort: "high", routeOnly: true })).not.toContain("--effort");
 
     const codex = (effort: any, extra: Partial<typeof base & { sessionId: string }> = {}) => buildCodexArgs({ ...base, effort, ...extra });
     expect(codex("high")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="high"']));
-    expect(codex("max")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="xhigh"']));
-    expect(codex("none")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="minimal"']));
+    expect(codex("max")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="max"']));
+    expect(codex("ultra")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="ultra"']));
+    expect(codex("none")).toEqual(expect.arrayContaining(["-c", 'model_reasoning_effort="low"']));
+    // Standard unless fast is asked for, even if the user's own Codex config says otherwise.
+    expect(buildCodexArgs(base)).toEqual(expect.arrayContaining(["-c", 'service_tier="default"']));
+    expect(buildCodexArgs({ ...base, speed: "standard" })).toEqual(expect.arrayContaining(["-c", 'service_tier="default"']));
+    expect(buildCodexArgs({ ...base, speed: "fast" })).toEqual(expect.arrayContaining(["-c", 'service_tier="priority"']));
     expect(buildCodexArgs(base).join(" ")).not.toContain("model_reasoning_effort");
     const resumed = codex("low", { sessionId: "abc" });
     expect(resumed.indexOf('model_reasoning_effort="low"')).toBeLessThan(resumed.indexOf("resume"));

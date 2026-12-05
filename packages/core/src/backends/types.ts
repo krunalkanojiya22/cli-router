@@ -1,5 +1,5 @@
 import type { BackendModelOption, ChatMessage, Mode } from "@agent-router/schema";
-import type { Effort } from "../runtime/effort.js";
+import type { Effort, Speed } from "../runtime/effort.js";
 
 export interface BackendRequest {
   messages: ChatMessage[];
@@ -17,6 +17,8 @@ export interface BackendRequest {
   sessionId?: string;
   /** Reasoning effort requested by the client, passed to the CLI. */
   effort?: Effort;
+  /** `fast` selects Codex's Fast service tier. Claude Code ignores it. Unset means standard. */
+  speed?: Speed;
   /** Use the adapter's isolated, noninteractive routing configuration. */
   routeOnly?: boolean;
 }

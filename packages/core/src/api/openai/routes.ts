@@ -73,7 +73,7 @@ export function openaiRoutes(d: { gw: Gateway; cfg: ConfigManager; health: Healt
     const sessionId = c.req.header("x-session-id");
     if (sessionId === "") throw E.bad("X-Session-Id must be a UUID.", "x-session-id", "invalid_session_id");
     const handle = await d.gw.prepare({
-      ...request, effort: parseEffort(h("x-route-effort")) ?? request.effort, speed: parseSpeed(h("x-route-speed")) ?? request.speed,
+      ...request, effort: parseEffort(h("x-route-effort")) ?? request.effort, speed: h("x-route-speed") ? parseSpeed(h("x-route-speed")) : request.speed,
       key: c.get("key"), requestedMode: mode as Mode | undefined, workdir: h("x-workdir"),
       overrides: { backend: h("x-route-backend"), model: h("x-route-model") }, sessionId, signal: c.req.raw.signal, source: "api",
     });

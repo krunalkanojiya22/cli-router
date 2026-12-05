@@ -117,7 +117,7 @@ function DecisionDrawer({ id, onClose }: { id: string | null; onClose: () => voi
               <TabPanel id="route" className="flex flex-col gap-5 pt-4">
                 <div className="flex flex-wrap gap-2"><StatusChip status={d.status} /><Chip variant="caption" color="gray">{d.mode}</Chip>
                   {d.details?.effort && <Chip variant="caption" color="gray">Effort: {d.details.effort}</Chip>}
-                  {d.details?.speed && <Chip variant="caption" color="gray">Speed: {d.details.speed}</Chip>}
+                  {d.details?.speed && <Chip variant="caption" color="gray">{d.backend === "codex" ? "Fast mode" : "Fast mode ignored by Claude Code"}</Chip>}
                   {d.details?.memory === "native" && <Chip variant="caption" color="gray">CLI session resumed</Chip>}
                   {d.details?.memory === "handoff" && <Chip variant="caption" color="gray">Conversation handoff</Chip>}
                   {d.details?.llmClassifierUsed && <Chip variant="caption" color="purple">Main model consulted</Chip>}</div>

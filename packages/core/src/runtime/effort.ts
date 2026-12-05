@@ -1,9 +1,11 @@
 /**
  * Reasoning effort and speed hints that clients send (`reasoning_effort`, `reasoning.effort`, `speed`,
- * `service_tier`, or the X-Route-Effort / X-Route-Speed headers). Effort is passed to the CLI that runs the task;
- * speed only biases which model the main model picks.
+ * `service_tier`, or the X-Route-Effort / X-Route-Speed headers).
+ *
+ * Effort goes to whichever CLI runs the task. Speed is a Codex-only setting (its Fast service tier); Claude Code has
+ * no equivalent and ignores it. Speed defaults to standard.
  */
-export const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
 export type Effort = (typeof EFFORTS)[number];
 
 /** A recognised effort level, or undefined for anything else (unknown values are ignored, never forwarded). */
@@ -14,16 +16,16 @@ export function parseEffort(value: unknown): Effort | undefined {
 }
 
 /** Claude Code accepts low, medium, high, xhigh and max. */
-export const claudeEffort = (e: Effort): string => (e === "none" || e === "minimal" ? "low" : e);
-/** Codex accepts minimal, low, medium, high and xhigh. */
-export const codexEffort = (e: Effort): string => (e === "none" ? "minimal" : e === "max" ? "xhigh" : e);
+export const claudeEffort = (e: Effort): string => (e === "none" || e === "minimal" ? "low" : e === "ultra" ? "max" : e);
+/** Codex accepts low, medium, high, xhigh, max and (on some models) ultra. */
+export const codexEffort = (e: Effort): string => (e === "none" || e === "minimal" ? "low" : e);
 
-export type Speed = "fast";
+/** `standard` is the default. `fast` runs Codex models on their Fast service tier (faster, higher usage). */
+export type Speed = "fast" | "standard";
 
-/** `fast` (or the OpenAI `priority` service tier) asks for a quicker model. Anything else means no preference. */
-export function parseSpeed(speed: unknown, serviceTier?: unknown): Speed | undefined {
+/** `speed: "fast"` (or the OpenAI `priority` service tier) means fast. Anything else, or nothing, means standard. */
+export function parseSpeed(speed: unknown, serviceTier?: unknown): Speed {
   const v = typeof speed === "string" ? speed.trim().toLowerCase() : "";
-  if (v === "fast") return "fast";
-  if (v) return undefined;
-  return typeof serviceTier === "string" && serviceTier.trim().toLowerCase() === "priority" ? "fast" : undefined;
+  if (v) return v === "fast" ? "fast" : "standard";
+  return typeof serviceTier === "string" && serviceTier.trim().toLowerCase() === "priority" ? "fast" : "standard";
 }

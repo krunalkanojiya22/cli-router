@@ -9,6 +9,8 @@ export function buildCodexArgs(req: BackendRequest, extra: string[] = []): strin
   if (req.routeOnly) return [...args, "--ephemeral", "--ignore-user-config", "--ignore-rules",
     "--disable", "shell_tool", "--disable", "unified_exec", "-c", 'web_search="disabled"',
     "-c", 'approval_policy="never"', "-c", "mcp_servers={}", "-"];
+  // Always explicit, so a Fast tier set in the user's own Codex config never applies unless the client asked for it.
+  args.push("-c", `service_tier="${req.speed === "fast" ? "priority" : "default"}"`);
   if (req.effort) args.push("-c", `model_reasoning_effort="${codexEffort(req.effort)}"`);
   if (!req.sessionId && !req.persistSession) args.push("--ephemeral");
   args.push(...extra);

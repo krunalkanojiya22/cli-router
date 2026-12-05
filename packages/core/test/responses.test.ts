@@ -116,15 +116,17 @@ describe("main model delegation", () => {
     expect((await t.post({ ...msg("three"), reasoning_effort: "low" }, { "X-Route-Effort": "max" })).status).toBe(200); // header wins
     expect((await t.post({ ...msg("four"), reasoning_effort: "turbo" })).status).toBe(200); // unknown values are ignored
     expect(efforts()).toEqual(["high", "low", "max", undefined]);
+    expect(fake.requests.map((r) => r.speed)).toEqual(["standard", "standard", "standard", "standard"]); // standard unless asked
 
-    expect(fake.planner.every((p) => !p.prompt.includes("The client asked for speed"))).toBe(true);
+    expect(fake.planner.every((p) => !p.prompt.includes("The client asked for fast mode"))).toBe(true);
     const fast = await t.post({ ...msg("quick one"), speed: "fast" });
     expect(t.g.store.getDecision(fast.headers.get("x-router-decision-id")!)?.details).toMatchObject({ speed: "fast" });
     await t.post({ ...msg("tier"), service_tier: "priority" });
     await t.post(msg("header"), { "X-Route-Speed": "fast" });
-    const asked = fake.planner.filter((p) => p.prompt.includes("The client asked for speed"));
+    const asked = fake.planner.filter((p) => p.prompt.includes("The client asked for fast mode"));
     expect(asked).toHaveLength(3);
     expect(asked[0]!.prompt).toContain('"speed":"fast"');
+    expect(fake.requests.filter((r) => r.speed === "fast")).toHaveLength(3);
   });
 
   it("makes no routing call when only the main model is selected", async () => {
