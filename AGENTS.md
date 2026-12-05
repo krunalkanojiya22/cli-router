@@ -62,7 +62,7 @@ Real `claude` and `codex` were checked end to end: the main model was chosen aut
 - Verify changes to model execution and routing with the installed Claude Code and Codex backends. Env overrides for tests and dev: `ROUTER_CLAUDE_COMMAND`, `ROUTER_CODEX_COMMAND`, `ROUTER_PORT`, `ROUTER_ADMIN_PORT`; headless: `ROUTER_DATA_DIR`, `ROUTER_ADMIN_TOKEN`, `ROUTER_WORKDIR`, `ROUTER_DASHBOARD_DIR`.
 
 ## Known gaps / next work (priority order)
-1. Packaging: `npm run dist` is unsigned; signing/notarization needs Apple credentials. Add an app icon (tray uses a code-generated template image).
+1. Packaging: decided to ship **unsigned** builds on mac, Windows and Linux (`npm run dist:mac|win|linux`; do not set up signing or notarization). Only `dist:mac` has been built and launched; Win/Linux are configured but untested and should be built on their own OS or in CI. Desktop `package.json` keeps `@agent-router/core` and `schema` in devDependencies (esbuild bundles them) and `better-sqlite3` as the one runtime dependency. Add an app icon (tray uses a code-generated template image).
 2. Dashboard bundle: main chunk ~717 kB and Settings chunk ~440 kB (Recharts via the Keys sparkline); split vendor chunks.
 3. Changes to the CLI command paths (`ROUTER_*_COMMAND`) apply only after restart.
 4. Optional: sort the Claude model list (aliases first, then IDs by family/version).

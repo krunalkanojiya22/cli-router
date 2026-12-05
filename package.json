@@ -20,6 +20,10 @@
     "test": "vitest run && npm test -w @agent-router/dashboard",
     "ci": "npm run native:node && npm run lint && npm run typecheck && npm run test && npm run build && npm run test:e2e && npm run native:node",
     "demo": "node --import tsx scripts/demo.ts",
+    "dist": "npm run dist -w @agent-router/desktop",
+    "dist:mac": "npm run dist:mac -w @agent-router/desktop",
+    "dist:win": "npm run dist:win -w @agent-router/desktop",
+    "dist:linux": "npm run dist:linux -w @agent-router/desktop",
     "native:node": "npm rebuild better-sqlite3",
     "native:electron": "electron-rebuild -f -w better-sqlite3 -m packages/core",
     "test:e2e": "npm run build -w @agent-router/dashboard && npm run bundle -w @agent-router/desktop && npm run native:electron && playwright test"

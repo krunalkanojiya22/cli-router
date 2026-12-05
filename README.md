@@ -259,8 +259,10 @@ npm test               # backend (vitest) and dashboard component tests
 npm run lint
 npm run typecheck
 npm run ci             # native:node → lint → typecheck → test → build → Electron E2E → native:node
-npm run dist           # package a macOS .dmg/.zip (unsigned)
+npm run dist:mac       # unsigned .dmg + .zip   (also dist:win, dist:linux; plain `dist` builds for this OS)
 ```
+
+**Builds are unsigned** on all three platforms (`dist:mac` → dmg/zip, `dist:win` → nsis/zip, `dist:linux` → AppImage/deb; output in `apps/desktop/release`). Build each on its own OS: the SQLite native module is compiled per platform. The first launch of an unsigned macOS app is blocked by Gatekeeper: right-click the app and choose Open, or run `xattr -dr com.apple.quarantine "/Applications/Agent Router.app"`. Windows SmartScreen shows a similar "unknown publisher" prompt (More info → Run anyway). Only the macOS build has been run so far.
 
 **Native module.** `better-sqlite3` is compiled per runtime. Tests and the headless CLI need `npm run native:node`; the desktop app and E2E need `npm run native:electron`. `npm run dev`, `test:e2e`, `dist` and `ci` handle this for you. A `NODE_MODULE_VERSION` error means the other build is active.
 
@@ -292,7 +294,7 @@ Working today: the gateway, main-model delegation, both CLI adapters, resumable 
 Known gaps:
 
 - Usage and cost are best effort. `usage_estimated` is true when the CLI doesn't report them.
-- `npm run dist` builds are unsigned. Signing and notarization need Apple credentials, and the app has no icon yet.
+- Builds are unsigned on every platform (see Development), and the app has no icon yet. Windows and Linux builds are configured but untested.
 - CLI command path changes need a restart.
 - The dashboard's main chunk is about 717 kB and could be split.
 - The Claude model list isn't sorted.
